@@ -214,3 +214,24 @@ def test_index_shows_token_warning_banner_when_close_to_expiry(ctx):
     save_token_info(deps.settings.data_dir / "token.json", TokenInfo(NOW - timedelta(days=55), NOW + timedelta(days=5)))
     html = c.get("/").get_data(as_text=True)
     assert "토큰" in html and "5일" in html
+
+
+def test_index_lists_flagged_backgrounds_with_override_button(tmp_path):
+    from cardnews.mark_check import MarkScreener, ScreenResult
+    s = Settings(data_dir=tmp_path / "data", pool_dir=tmp_path / "bg")
+    (tmp_path / "bg").mkdir()
+    make_image(tmp_path / "bg" / "logo.png")
+    scr = MarkScreener(tmp_path / "cache.json", ai=lambda p: ScreenResult(p.name, True, "ai", "로고가 보여요"))
+    pool = BackgroundPool(tmp_path / "bg", s.data_dir / "bg.json", screener=scr)
+    scr.screen_new(pool.pending())
+    seed = tmp_path / "seed.yaml"
+    seed.write_text("{}", encoding="utf-8")
+    deps = Deps(settings=s, store=Store(s.data_dir / "posts.json"), bank=TopicBank(s.data_dir / "t.json", seed),
+                chain_factory=lambda: Chain(), pool=pool, tracker=StageTracker(s.data_dir / "p.json"), now=lambda: NOW)
+    c = create_app(deps).test_client()
+    html = c.get("/").get_data(as_text=True)
+    assert "마크 감지로 제외된 배경 1장" in html and "로고가 보여요" in html
+    assert c.get("/backgrounds/logo.png/file").status_code == 200
+    c.post("/backgrounds/logo.png/override", data={"has_mark": "0"})
+    assert [p.name for p in pool.list_images()] == ["logo.png"]
+    assert c.get("/backgrounds/..%2Fsecret/file").status_code == 404

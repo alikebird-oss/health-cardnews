@@ -48,9 +48,15 @@ class BackgroundPool:
 
     def list_images(self) -> list[Path]:
         out = self._candidates()
-        if self.screener is not None:
-            out = [p for p in out if not self.screener.screen(p).has_mark]
+        if self.screener is not None:  # 검사가 끝났고 마크가 없는 것만 사용
+            results = [(p, self.screener.result_for(p)) for p in out]
+            out = [p for p, r in results if r is not None and not r.has_mark]
         return out
+
+    def pending(self) -> list[Path]:
+        if self.screener is None:
+            return []
+        return [p for p in self._candidates() if self.screener.result_for(p) is None]
 
     def size(self) -> int:
         return len(self.list_images())
@@ -83,5 +89,5 @@ class BackgroundPool:
     def flagged(self) -> list:
         if self.screener is None:
             return []
-        results = [self.screener.screen(p) for p in self._candidates()]
-        return [r for r in results if r.has_mark]
+        results = [self.screener.result_for(p) for p in self._candidates()]
+        return [r for r in results if r is not None and r.has_mark]

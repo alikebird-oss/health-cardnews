@@ -61,6 +61,7 @@ def create_app(deps: Deps) -> Flask:
     app.secret_key = secrets.token_hex(16)
     app.config["DEPS"] = deps
     tz = ZoneInfo(deps.settings.timezone)
+    screening = threading.Event()
 
     def active_on(day: date, exclude_id: str | None = None):
         return [p for p in deps.store.list() if p.status in ACTIVE and p.scheduled_at
@@ -102,13 +103,23 @@ def create_app(deps: Deps) -> Flask:
         status = pipeline_status(deps.store, deps.tracker)
         stages = [{"key": s, "label": STAGE_LABELS[s], "state": status[s],
                    "message": tr.get(s, {}).get("message", "")} for s in STAGES]
+        pending = deps.pool.pending() if hasattr(deps.pool, "pending") else []
+        if pending and not screening.is_set():
+            screening.set()
+
+            def work():
+                try:
+                    deps.pool.screener.screen_new(pending)
+                finally:
+                    screening.clear()
+            threading.Thread(target=work, daemon=True).start()
         pool_size = deps.pool.size()
         flagged = deps.pool.flagged() if hasattr(deps.pool, "flagged") else []
         extra = (deps.extra or {}).get("index_context", lambda: {})()
         extra.setdefault("token_warning", setup_routes.token_warning(deps))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
-                               flagged=flagged, disclaimer=DISCLAIMER, **extra)
+                               flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER, **extra)
 
     @app.post("/generate")
     def generate():
@@ -236,6 +247,27 @@ def create_app(deps: Deps) -> Flask:
             abort(404)
         return send_file(path, mimetype="image/jpeg")
 
+    def _pool_file(name: str) -> Path:
+        base = Path(deps.settings.pool_dir).resolve()
+        path = (base / name).resolve()
+        if path.parent != base or not path.is_file():
+            abort(404)
+        return path
+
+    @app.get("/backgrounds/<path:name>/file")
+    def background_file(name):
+        return send_file(_pool_file(name))
+
+    @app.post("/backgrounds/<path:name>/override")
+    def background_override(name):
+        _pool_file(name)
+        screener = getattr(deps.pool, "screener", None)
+        if screener is None:
+            abort(404)
+        screener.override(name, request.form.get("has_mark") == "1")
+        flash("배경 판정을 바꿨습니다.")
+        return redirect(url_for("index"))
+
     setup_routes.register(app, deps)
     for hook in (deps.extra or {}).get("register", []):
         hook(app, deps)
@@ -258,6 +290,7 @@ def build_deps(root: Path = Path(".")) -> Deps:
     from ..backgrounds import BackgroundPool
     from ..config import load_settings
     from ..engines import build_chain
+    from ..mark_check import MarkScreener
     from ..pipeline import StageTracker
     from ..store import Store
     from ..topics import TopicBank
@@ -280,7 +313,8 @@ def build_deps(root: Path = Path(".")) -> Deps:
         settings=settings, store=store, sync=do_sync,
         bank=TopicBank(data / "topics.json", Path(__file__).resolve().parent.parent / "seed_topics.yaml"),
         chain_factory=lambda: build_chain(settings, load_env(root / ".env")),
-        pool=BackgroundPool(settings.pool_dir, data / "backgrounds_history.json"),
+        pool=BackgroundPool(settings.pool_dir, data / "backgrounds_history.json",
+                            screener=MarkScreener(data / "background_screening.json")),
         tracker=StageTracker(data / "pipeline.json"), now=lambda: datetime.now(tz),
         env=lambda: load_env(root / ".env"),
     )

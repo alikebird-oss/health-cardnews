@@ -1,7 +1,8 @@
 """글 작성 엔진: 로그인된 Claude/ChatGPT(Codex) CLI, Gemini 무료 API, 그리고 순환·대체 체인.
 
 확인한 호출 방식 (2026-11-30):
-- Claude: `claude -p --output-format text --no-session-persistence` + 프롬프트는 표준입력.
+- Claude: `claude -p --output-format text --no-session-persistence --tools ""` + 프롬프트는 표준입력.
+  (`--tools ""`로 도구를 모두 꺼서 글만 쓰게 한다.)
   (`claude -p --help`로 확인. -p는 비대화형 출력 후 종료.)
 - Codex: `codex exec --skip-git-repo-check -` + 프롬프트는 표준입력.
   (이 노트북에 codex가 아직 없어 미확인. 설치 후 `codex exec --help`로 확인할 것.)
@@ -71,7 +72,7 @@ class _CliEngine:
 
 class ClaudeCliEngine(_CliEngine):
     name = "claude"
-    args = ["-p", "--output-format", "text", "--no-session-persistence"]
+    args = ["-p", "--output-format", "text", "--no-session-persistence", "--tools", ""]
 
 
 class CodexCliEngine(_CliEngine):
