@@ -18,11 +18,11 @@ class Settings:
     font_regular: str = "C:/Windows/Fonts/malgun.ttf"
     font_bold: str = "C:/Windows/Fonts/malgunbd.ttf"
     engines: list[str] = field(default_factory=lambda: ["claude", "codex", "gemini"])
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     card_size: tuple[int, int] = (1080, 1350)
     github_repo: str = ""
     branch: str = "main"
-    api_version: str = "v23.0"
+    api_version: str = "v27.0"
     data_dir: Path = Path("data")
     pool_dir: Path = Path("data/backgrounds")
     publish_dir: Path = Path("publish")
