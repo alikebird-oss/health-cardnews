@@ -18,6 +18,7 @@ from ..models import Card, InvalidTransition
 from ..pipeline import STAGE_LABELS, STAGES, assign_slots, generate_batch, pipeline_status
 from ..renderer import render_post
 from ..safety import DISCLAIMER, run_safety
+from . import setup_routes
 
 POOL_LOW = 10
 ACTIVE = ("approved", "publishing", "published")
@@ -34,6 +35,7 @@ class Deps:
     now: Callable[[], datetime]
     sync: Callable[[], str] | None = None
     extra: dict | None = None
+    env: Callable[[], dict] = lambda: dict(os.environ)
 
 
 class UserError(Exception):
@@ -103,6 +105,7 @@ def create_app(deps: Deps) -> Flask:
         pool_size = deps.pool.size()
         flagged = deps.pool.flagged() if hasattr(deps.pool, "flagged") else []
         extra = (deps.extra or {}).get("index_context", lambda: {})()
+        extra.setdefault("token_warning", setup_routes.token_warning(deps))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
                                flagged=flagged, disclaimer=DISCLAIMER, **extra)
@@ -233,6 +236,7 @@ def create_app(deps: Deps) -> Flask:
             abort(404)
         return send_file(path, mimetype="image/jpeg")
 
+    setup_routes.register(app, deps)
     for hook in (deps.extra or {}).get("register", []):
         hook(app, deps)
     return app
@@ -278,6 +282,7 @@ def build_deps(root: Path = Path(".")) -> Deps:
         chain_factory=lambda: build_chain(settings, load_env(root / ".env")),
         pool=BackgroundPool(settings.pool_dir, data / "backgrounds_history.json"),
         tracker=StageTracker(data / "pipeline.json"), now=lambda: datetime.now(tz),
+        env=lambda: load_env(root / ".env"),
     )
 
 

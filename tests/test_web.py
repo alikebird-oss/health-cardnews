@@ -196,3 +196,21 @@ def test_sync_without_connection_shows_notice(ctx):
     _, c = ctx
     r = c.post("/sync", follow_redirects=True)
     assert "아직 GitHub" in r.get_data(as_text=True)
+
+
+def test_setup_page_lists_each_check_and_hint(ctx, monkeypatch):
+    from cardnews.setup_check import CheckResult
+    from cardnews.web import setup_routes
+    monkeypatch.setattr(setup_routes, "run_checks", lambda *a, **k: [CheckResult("Claude 로그인", False, "로그인 해 주세요"),
+                                                                    CheckResult("git", True, "")])
+    html = ctx[1].get("/setup").get_data(as_text=True)
+    assert "Claude 로그인" in html and "로그인 해 주세요" in html and "git" in html
+
+
+def test_index_shows_token_warning_banner_when_close_to_expiry(ctx):
+    from datetime import timedelta
+    from cardnews.tokens import TokenInfo, save_token_info
+    deps, c = ctx
+    save_token_info(deps.settings.data_dir / "token.json", TokenInfo(NOW - timedelta(days=55), NOW + timedelta(days=5)))
+    html = c.get("/").get_data(as_text=True)
+    assert "토큰" in html and "5일" in html
