@@ -45,6 +45,7 @@ class Post:
     attempts: int = 0
     created_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     title: str = ""
+    background: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

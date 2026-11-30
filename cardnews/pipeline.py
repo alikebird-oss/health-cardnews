@@ -81,6 +81,7 @@ def generate_batch(n: int, settings, store, bank, chain, pool, tracker, now: dat
             failures["image"].append(f"{topic.text}: {e}")
             continue
         post.image_files = [str(f) for f in res.files]
+        post.background = res.background
         if res.used_fallback:
             post.warnings.append("배경 풀이 비어 기본 배경을 사용했습니다")
         store.add(post)

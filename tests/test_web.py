@@ -1,0 +1,198 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from cardnews.backgrounds import BackgroundPool
+from cardnews.config import Settings
+from cardnews.models import Card, Post
+from cardnews.pipeline import StageTracker
+from cardnews.renderer import render_post
+from cardnews.store import Store
+from cardnews.topics import TopicBank
+from cardnews.web import app as webapp
+from cardnews.web.app import Deps, create_app
+from tests.helpers import make_image
+
+KST = ZoneInfo("Asia/Seoul")
+NOW = datetime(2026, 12, 1, 9, 0, tzinfo=KST)
+
+
+class Chain:
+    def __init__(self, issues="[]"):
+        self.issues = issues
+
+    def generate(self, prompt, start=0):
+        return '{"issues": %s}' % self.issues, "fake"
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    s = Settings(data_dir=tmp_path / "data", pool_dir=tmp_path / "bg")
+    (tmp_path / "bg").mkdir()
+    seed = tmp_path / "seed.yaml"
+    seed.write_text("{}", encoding="utf-8")
+    deps = Deps(settings=s, store=Store(s.data_dir / "posts.json"),
+                bank=TopicBank(s.data_dir / "topics.json", seed),
+                chain_factory=lambda: Chain(), pool=BackgroundPool(tmp_path / "bg", s.data_dir / "bg.json"),
+                tracker=StageTracker(s.data_dir / "pipeline.json"), now=lambda: NOW)
+    app = create_app(deps)
+    app.config["TESTING"] = True
+    return deps, app.test_client()
+
+
+def add_post(deps, pid="p1", status="draft", warnings=None, scheduled_at=None):
+    p = Post(id=pid, topic="낮잠", category="수면·스트레스·멘탈", title="낮잠 몇 분?", status=status,
+             cards=[Card(f"포인트{i}", "설명입니다") for i in range(4)], caption="캡션",
+             hashtags=["#a"] * 5, warnings=warnings or [], scheduled_at=scheduled_at)
+    res = render_post(p, deps.pool, deps.settings, deps.settings.data_dir / "images" / pid)
+    p.image_files = [str(f) for f in res.files]
+    p.background = res.background
+    deps.store.add(p)
+    return p
+
+
+def test_index_shows_pipeline_bar_and_posts(ctx):
+    deps, c = ctx
+    add_post(deps)
+    html = c.get("/").get_data(as_text=True)
+    for label in ("주제 선정", "글 작성", "안전 검사", "이미지", "승인", "업로드"):
+        assert label in html
+    assert "낮잠 몇 분?" in html
+
+
+def test_approve_sets_status_and_scheduled_at(ctx):
+    deps, c = ctx
+    add_post(deps)
+    r = c.post("/post/p1/approve", data={"scheduled_at": "2026-12-01T12:00"})
+    assert r.status_code == 302
+    p = deps.store.get("p1")
+    assert p.status == "approved" and p.scheduled_at == "2026-12-01T12:00:00+09:00"
+
+
+def test_approve_with_warnings_requires_confirm_flag(ctx):
+    deps, c = ctx
+    add_post(deps, warnings=["표현 주의 '완치'"])
+    r = c.post("/post/p1/approve", data={"scheduled_at": "2026-12-01T12:00"})
+    assert r.status_code == 400 and "경고" in r.get_data(as_text=True)
+    assert deps.store.get("p1").status == "draft"
+    r = c.post("/post/p1/approve", data={"scheduled_at": "2026-12-01T12:00", "confirm_warnings": "1"})
+    assert deps.store.get("p1").status == "approved"
+
+
+def test_approve_rejects_when_daily_cap_would_be_exceeded_with_korean_message(ctx):
+    deps, c = ctx
+    for i in range(8):
+        add_post(deps, pid=f"x{i}", status="approved", scheduled_at=f"2026-12-01T{10 + i}:00:00+09:00")
+    add_post(deps)
+    r = c.post("/post/p1/approve", data={"scheduled_at": "2026-12-01T21:00"})
+    assert r.status_code == 400 and "하루 최대 8개" in r.get_data(as_text=True)
+    assert deps.store.get("p1").status == "draft"
+
+
+def test_approve_without_time_uses_next_free_slot(ctx):
+    deps, c = ctx
+    add_post(deps, pid="x", status="approved", scheduled_at="2026-12-01T12:00:00+09:00")
+    add_post(deps)
+    c.post("/post/p1/approve", data={})
+    assert deps.store.get("p1").scheduled_at == "2026-12-01T12:40:00+09:00"
+
+
+def test_approve_without_time_moves_to_tomorrow_when_today_full(ctx):
+    deps, c = ctx
+    deps.now = lambda: datetime(2026, 12, 1, 22, 0, tzinfo=KST)
+    add_post(deps)
+    c.post("/post/p1/approve", data={})
+    assert deps.store.get("p1").scheduled_at == "2026-12-02T07:30:00+09:00"
+
+
+def test_edit_reruns_safety_and_rerenders(ctx):
+    deps, c = ctx
+    add_post(deps)
+    form = {"title": "새 제목", "caption": "새 캡션", "heading_0": "완치되는 습관", "body_0": "본문",
+            "heading_1": "b", "body_1": "b", "heading_2": "c", "body_2": "c", "heading_3": "d", "body_3": "d"}
+    c.post("/post/p1/edit", data=form)
+    p = deps.store.get("p1")
+    assert p.title == "새 제목" and p.cards[0].heading == "완치되는 습관"
+    assert any("완치" in w for w in p.warnings)
+    assert p.caption.startswith("새 캡션")
+    assert len(p.image_files) == 6
+
+
+def test_edit_of_approved_post_returns_it_to_draft(ctx):
+    deps, c = ctx
+    add_post(deps, status="approved", scheduled_at="2026-12-01T12:00:00+09:00")
+    c.post("/post/p1/edit", data={"title": "t", "caption": "c", **{f"heading_{i}": "h" for i in range(4)},
+                                  **{f"body_{i}": "b" for i in range(4)}})
+    assert deps.store.get("p1").status == "draft"
+
+
+def test_reject_sets_status_rejected(ctx):
+    deps, c = ctx
+    add_post(deps)
+    c.post("/post/p1/reject")
+    assert deps.store.get("p1").status == "rejected"
+
+
+def test_background_exclude_marks_pool_and_rerenders_with_other_image(ctx, tmp_path):
+    deps, c = ctx
+    make_image(tmp_path / "bg" / "a.png")
+    add_post(deps)
+    assert deps.store.get("p1").background == "a.png"
+    make_image(tmp_path / "bg" / "b.png")
+    c.post("/post/p1/background", data={"action": "exclude"})
+    assert [p.name for p in deps.pool.list_images()] == ["b.png"]
+    assert deps.store.get("p1").background == "b.png"
+
+
+def test_background_template_uses_no_pool_image(ctx, tmp_path):
+    deps, c = ctx
+    make_image(tmp_path / "bg" / "a.png")
+    add_post(deps)
+    c.post("/post/p1/background", data={"action": "template"})
+    assert deps.store.get("p1").background is None
+
+
+def test_index_shows_pool_refill_notice_when_pool_below_10(ctx):
+    _, c = ctx
+    assert "배경 풀 보충 필요" in c.get("/").get_data(as_text=True)
+
+
+def test_image_route_serves_jpeg(ctx):
+    deps, c = ctx
+    add_post(deps)
+    r = c.get("/images/p1/1")
+    assert r.status_code == 200 and r.mimetype == "image/jpeg"
+    assert c.get("/images/p1/99").status_code == 404
+
+
+def test_generate_calls_pipeline_with_n(ctx, monkeypatch):
+    deps, c = ctx
+    calls = []
+    monkeypatch.setattr(webapp, "generate_batch", lambda n, *a, **k: calls.append(n) or [])
+    c.post("/generate", data={"n": "6"})
+    assert calls == [6]
+
+
+def test_generate_when_no_engine_shows_korean_error(ctx):
+    deps, c = ctx
+    from cardnews.engines import AllEnginesFailed
+
+    def boom():
+        raise AllEnginesFailed({})
+    deps.chain_factory = boom
+    r = c.post("/generate", data={"n": "5"}, follow_redirects=True)
+    assert "글 엔진" in r.get_data(as_text=True)
+
+
+def test_retry_moves_failed_post_back_to_approved(ctx):
+    deps, c = ctx
+    add_post(deps, status="failed", scheduled_at="2026-12-01T12:00:00+09:00")
+    c.post("/post/p1/retry")
+    assert deps.store.get("p1").status == "approved"
+
+
+def test_sync_without_connection_shows_notice(ctx):
+    _, c = ctx
+    r = c.post("/sync", follow_redirects=True)
+    assert "아직 GitHub" in r.get_data(as_text=True)
