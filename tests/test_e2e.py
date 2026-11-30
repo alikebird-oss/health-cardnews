@@ -118,3 +118,38 @@ def test_nothing_published_without_approval(world):
     ig = FakeInstagram()
     cloud_run(world, ig)
     assert ig.calls == []
+
+
+def test_reference_to_single_post_flow(world, tmp_path):
+    from cardnews.trends import TrendItem, TrendStore
+    c, deps = world["client"], world["deps"]
+    deps.trend_store = TrendStore(tmp_path / "trends.json")
+    item = TrendItem(id="m9", source="@health_kr", caption="물 한 잔이 아침을 바꿉니다. 이유 3가지", like_count=900,
+                     comments_count=30, media_type="IMAGE", media_url="", permalink="https://instagram.com/p/m9",
+                     timestamp=MORNING.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    deps.trend_store.merge([item])
+
+    class RefChain(Chain):
+        def generate(self, prompt, start=0):
+            if "캡션을 읽고" in prompt:
+                return json.dumps({"topic": "아침 물 한 잔", "category": "음식·영양제", "hook": "숫자",
+                                   "structure": "이유 3가지", "why": "실천 쉬움"}, ensure_ascii=False), "fake"
+            return super().generate(prompt, start)
+    deps.chain_factory = lambda: RefChain()
+    assert "@health_kr" in c.get("/").get_data(as_text=True)
+    c.post("/trends/m9/create", data={"format": "single"})
+    draft = deps.store.list("draft")[0]
+    assert draft.format == "single" and draft.reference == "@health_kr" and len(draft.image_files) == 1
+    c.post(f"/post/{draft.id}/approve", data={})
+    c.post("/sync")
+
+    class IG(FakeInstagram):
+        def publish_single(self, url, caption):
+            self.calls.append(([url], caption))
+            return "SINGLE1"
+    ig = IG()
+    results = cloud_run(world, ig)
+    assert [r["action"] for r in results] == ["published"]
+    assert len(ig.calls[0][0]) == 1 and "?v=" in ig.calls[0][0][0]
+    c.post("/sync")
+    assert deps.store.get(draft.id).status == "published" and deps.store.get(draft.id).media_id == "SINGLE1"
