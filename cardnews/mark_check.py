@@ -61,7 +61,7 @@ def corner_anomaly(path: Path, patch_ratio: float = 0.12, factor: float = 3.0) -
     return False, "모서리에 특이한 무늬가 없습니다"
 
 
-def _parse(text: str) -> dict | None:
+def parse_json_with(text: str, check) -> dict | None:
     cleaned = re.sub(r"```(?:json)?", "", text or "")
     decoder = json.JSONDecoder()
     for m in re.finditer(r"\{", cleaned):
@@ -69,35 +69,44 @@ def _parse(text: str) -> dict | None:
             obj, _ = decoder.raw_decode(cleaned[m.start():])
         except json.JSONDecodeError:
             continue
-        if isinstance(obj, dict) and isinstance(obj.get("has_mark"), bool):
+        if isinstance(obj, dict) and check(obj):
             return obj
     return None
 
 
-def ai_screen(path: Path, runner=subprocess.run, which=shutil.which) -> ScreenResult | None:
+def ask_about_image(path: Path, prompt_template: str, check, runner=subprocess.run, which=shutil.which,
+                    timeout: int = 180) -> dict | None:
+    """로그인된 Claude(읽기 도구만 허용) → 실패 시 Codex(이미지 첨부)에 이미지에 대해 묻고 JSON을 받는다."""
     path = Path(path).resolve()
     attempts = []
     claude = which("claude")
     if claude:
         attempts.append(([claude, "-p", "--output-format", "text", "--no-session-persistence",
                           "--tools", "Read", "--allowedTools", "Read", "--permission-mode", "dontAsk",
-                          "--add-dir", str(path.parent)], PROMPT.format(path=str(path))))
+                          "--add-dir", str(path.parent)], prompt_template.format(path=str(path))))
     codex = which("codex")
     if codex:
         attempts.append(([codex, "exec", "--skip-git-repo-check", "-i", str(path), "-"],
-                         PROMPT.format(path="(첨부한 이미지)")))
+                         prompt_template.format(path="(첨부한 이미지)")))
     for cmd, prompt in attempts:
         try:
             res = runner(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", timeout=180, cwd=str(path.parent))
+                         errors="replace", timeout=timeout, cwd=str(path.parent))
         except (subprocess.TimeoutExpired, OSError):
             continue
         if res.returncode != 0:
             continue
-        obj = _parse(res.stdout)
+        obj = parse_json_with(res.stdout, check)
         if obj is not None:
-            return ScreenResult(path.name, obj["has_mark"], "ai", str(obj.get("reason", "")).strip())
+            return obj
     return None
+
+
+def ai_screen(path: Path, runner=subprocess.run, which=shutil.which) -> ScreenResult | None:
+    obj = ask_about_image(path, PROMPT, lambda o: isinstance(o.get("has_mark"), bool), runner, which)
+    if obj is None:
+        return None
+    return ScreenResult(Path(path).name, obj["has_mark"], "ai", str(obj.get("reason", "")).strip())
 
 
 def _hash(path: Path) -> str:

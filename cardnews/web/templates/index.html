@@ -48,11 +48,24 @@
   <form method="post" action="/sync"><button class="secondary">승인한 것 GitHub로 보내기</button></form>
 </div>
 
+<div class="card">
+  <b>참고 게시물로 만들기</b>
+  <p class="muted">다른 채널의 인기 게시물 스크린샷을 <code>{{ ref_dir }}</code> 폴더에 넣으면 여기에 나옵니다. 주제·첫 문장 방식·구성만 참고하고 글은 새로 씁니다. (1~2분 걸려요)</p>
+  {% if references %}<div class="row">{% for r in references %}
+    <form method="post" action="/references/{{ r }}/create" class="card" style="margin:0;width:220px">
+      <img src="/references/{{ r }}/file" alt="" style="width:100%;border-radius:8px">
+      <div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r }}</div>
+      <select name="format" style="margin:6px 0"><option value="carousel">카드뉴스로</option><option value="single">1장으로</option></select>
+      <button onclick="this.textContent='만드는 중...'">이걸 참고해서 만들기</button>
+    </form>{% endfor %}</div>
+  {% else %}<p class="muted">아직 넣은 참고 게시물이 없습니다.</p>{% endif %}
+</div>
+
 {% macro post_card(p, editable=True) %}
 <div class="card" id="post-{{ p.id }}">
   <div class="post-head">
     <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ p.title or p.topic }}</b></div>
-    <div class="muted">{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
+    <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
   {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}

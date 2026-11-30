@@ -124,3 +124,20 @@ def pipeline_status(store, tracker) -> dict[str, str]:
     else:
         out["upload"] = "pending"
     return out
+
+
+def make_post_from_reference(insight, fmt: str, settings, store, chain, pool) -> Post:
+    """참고 게시물 분석 결과로 새 게시물을 만든다: 새 글 → 안전 검사 → 원문 유사도 검사 → 렌더링 → 초안 저장."""
+    from .reference import generate_from_reference, similarity_warnings
+
+    post = generate_from_reference(chain, insight, index=len(store.list()), fmt=fmt)
+    try:
+        post = run_safety(chain, post)
+    except Exception as e:
+        post.warnings.append(f"안전 검사 오류: 수동 확인 필요 ({e})")
+    post.warnings += similarity_warnings(post, insight.source_text)
+    res = render(post, pool, settings, settings.data_dir / "images" / post.id)
+    post.image_files = [str(f) for f in res.files]
+    post.background = res.background
+    store.add(post)
+    return post

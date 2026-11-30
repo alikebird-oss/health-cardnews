@@ -323,3 +323,31 @@ def test_approve_bumps_attempt_number(ctx):
     add_post(deps)
     c.post("/post/p1/approve", data={})
     assert deps.store.get("p1").attempts == 1
+
+
+def test_reference_button_creates_draft_with_source_note(ctx, monkeypatch):
+    import json as _json
+    from cardnews.reference import ReferenceInsight
+    deps, c = ctx
+    refdir = deps.settings.data_dir / "references"
+    refdir.mkdir(parents=True)
+    make_image(refdir / "popular.png")
+    ins = ReferenceInsight(source="popular.png", topic="아침 물 한 잔", category="음식·영양제", hook="질문",
+                           structure="질문→이유", why="공감", source_text="원문 문장입니다")
+    deps.reference_analyzer = lambda path: ins
+
+    class WriteChain:
+        def generate(self, prompt, start=0):
+            if '"issues"' in prompt:
+                return '{"issues": []}', "fake"
+            return _json.dumps({"title": "아침 물, 왜 좋을까", "cards": [{"heading": "h", "body": "b"}] * 4,
+                                "caption": "c", "hashtags": ["#a"] * 5, "sources": []}, ensure_ascii=False), "fake"
+    deps.chain_factory = lambda: WriteChain()
+    html = c.get("/").get_data(as_text=True)
+    assert "참고 게시물" in html and "popular.png" in html
+    c.post("/references/popular.png/create", data={"format": "single"})
+    drafts = deps.store.list("draft")
+    assert len(drafts) == 1 and drafts[0].reference == "popular.png" and drafts[0].format == "single"
+    assert len(drafts[0].image_files) == 1
+    assert not (refdir / "popular.png").exists() and (refdir / "used" / "popular.png").exists()
+    assert c.post("/references/..%2F..%2Fx/create", data={"format": "single"}).status_code == 404

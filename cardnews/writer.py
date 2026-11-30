@@ -79,11 +79,11 @@ def _new_id() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
 
 
-def generate_post(chain, topic: Topic, index: int) -> Post:
+def generate_post(chain, topic: Topic, index: int, extra: str = "") -> Post:
     style = STYLES[index % len(STYLES)]
     prompt = PROMPT.format(topic=topic.text, category=topic.category, style=style,
                            min_cards=MIN_CARDS, max_cards=MAX_CARDS, max_heading=MAX_HEADING,
-                           max_body=MAX_BODY, max_title=MAX_TITLE)
+                           max_body=MAX_BODY, max_title=MAX_TITLE) + (f"\n{extra}\n" if extra else "")
     last_error = None
     for attempt in range(2):
         p = prompt if attempt == 0 else (

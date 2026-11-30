@@ -16,7 +16,8 @@ from flask import Flask, abort, flash, redirect, render_template, request, send_
 
 from ..engines import AllEnginesFailed
 from ..models import Card, InvalidTransition
-from ..pipeline import STAGE_LABELS, STAGES, assign_slots, generate_batch, pipeline_status
+from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make_post_from_reference,
+                        pipeline_status)
 from ..renderer import render
 from ..safety import DISCLAIMER, run_safety
 from . import setup_routes, wizard_routes
@@ -38,6 +39,7 @@ class Deps:
     extra: dict | None = None
     env: Callable[[], dict] = lambda: dict(os.environ)
     wizard: Any = None
+    reference_analyzer: Callable[[Path], Any] | None = None
 
 
 class UserError(Exception):
@@ -145,6 +147,8 @@ def create_app(deps: Deps) -> Flask:
         extra = (deps.extra or {}).get("index_context", lambda: {})()
         extra.setdefault("token_warning", setup_routes.token_warning(deps))
         extra.setdefault("cloud_pending", cloud_still_approved(posts))
+        extra.setdefault("references", list_references())
+        extra.setdefault("ref_dir", str(ref_dir()))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
                                flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER, **extra)
@@ -280,6 +284,52 @@ def create_app(deps: Deps) -> Flask:
         deps.store.update(post)
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
+
+    REF_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+    def ref_dir() -> Path:
+        return Path(deps.settings.data_dir) / "references"
+
+    def ref_file(name: str) -> Path:
+        base = ref_dir().resolve()
+        path = (base / name).resolve()
+        if path.parent != base or not path.is_file() or path.suffix.lower() not in REF_EXTS:
+            abort(404)
+        return path
+
+    def list_references() -> list[str]:
+        d = ref_dir()
+        if not d.exists():
+            return []
+        return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in REF_EXTS)
+
+    @app.get("/references/<path:name>/file")
+    def reference_file(name):
+        return send_file(ref_file(name))
+
+    @app.post("/references/<path:name>/create")
+    def reference_create(name):
+        path = ref_file(name)
+        fmt = request.form.get("format", "carousel")
+        if fmt not in ("carousel", "single"):
+            raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
+        analyzer = deps.reference_analyzer
+        if analyzer is None:
+            from ..reference import analyze_reference_image as analyzer
+        try:
+            insight = analyzer(path)
+            post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
+        except (ValueError, AllEnginesFailed) as e:
+            raise UserError(str(e))
+        used = ref_dir() / "used"
+        used.mkdir(exist_ok=True)
+        path.replace(used / path.name)
+        flash(f"참고 게시물을 바탕으로 새 초안을 만들었습니다: 「{post.title}」. 원문과 비슷한 표현이 있으면 경고로 표시됩니다.")
+        return redirect(url_for("index") + f"#post-{post.id}")
 
     @app.post("/sync")
     def sync():

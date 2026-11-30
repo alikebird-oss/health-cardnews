@@ -46,6 +46,7 @@ class Post:
     created_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     title: str = ""
     background: str | None = None
+    reference: str | None = None  # 참고한 게시물(파일명 또는 @채널)
     format: str = "carousel"  # "carousel"(6~8장) 또는 "single"(1장)
 
     def to_dict(self) -> dict:
