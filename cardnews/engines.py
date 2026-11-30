@@ -1,0 +1,134 @@
+"""글 작성 엔진: 로그인된 Claude/ChatGPT(Codex) CLI, Gemini 무료 API, 그리고 순환·대체 체인.
+
+확인한 호출 방식 (2026-11-30):
+- Claude: `claude -p --output-format text --no-session-persistence` + 프롬프트는 표준입력.
+  (`claude -p --help`로 확인. -p는 비대화형 출력 후 종료.)
+- Codex: `codex exec --skip-git-repo-check -` + 프롬프트는 표준입력.
+  (이 노트북에 codex가 아직 없어 미확인. 설치 후 `codex exec --help`로 확인할 것.)
+- Gemini: POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent,
+  키는 x-goog-api-key 헤더. 모델명은 settings.yaml의 gemini_model.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from typing import Protocol
+
+import requests
+
+_LIMIT = re.compile(r"(usage|rate)[ _-]?limit|limit reached|quota|too many requests", re.I)
+
+
+class EngineError(Exception):
+    pass
+
+
+class AllEnginesFailed(Exception):
+    def __init__(self, errors: dict[str, str]):
+        self.errors = errors
+        detail = "; ".join(f"{k}: {v}" for k, v in errors.items()) or "사용 가능한 엔진이 없습니다"
+        super().__init__(f"모든 글 엔진이 실패했습니다 ({detail})")
+
+
+class TextEngine(Protocol):
+    name: str
+
+    def generate(self, prompt: str, timeout: int = 180) -> str: ...
+
+
+def _check_output(name: str, text: str) -> str:
+    if not text or not text.strip():
+        raise EngineError(f"{name}: 빈 응답")
+    if _LIMIT.search(text[:500]):
+        raise EngineError(f"{name}: 사용 한도에 도달했습니다")
+    return text.strip()
+
+
+class _CliEngine:
+    name = ""
+    args: list[str] = []
+
+    def __init__(self, runner=subprocess.run, exe: str | None = None):
+        self.runner = runner
+        self.exe = exe or shutil.which(self.name) or self.name
+
+    def generate(self, prompt: str, timeout: int = 180) -> str:
+        try:
+            res = self.runner([self.exe, *self.args], input=prompt, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            raise EngineError(f"{self.name}: 시간 초과({timeout}초)") from e
+        except OSError as e:
+            raise EngineError(f"{self.name}: 실행할 수 없습니다 ({e})") from e
+        if res.returncode != 0:
+            msg = (res.stderr or res.stdout or "").strip()[:300]
+            if _LIMIT.search(msg):
+                raise EngineError(f"{self.name}: 사용 한도에 도달했습니다")
+            raise EngineError(f"{self.name}: 종료 코드 {res.returncode} {msg}")
+        return _check_output(self.name, res.stdout)
+
+
+class ClaudeCliEngine(_CliEngine):
+    name = "claude"
+    args = ["-p", "--output-format", "text", "--no-session-persistence"]
+
+
+class CodexCliEngine(_CliEngine):
+    name = "codex"
+    args = ["exec", "--skip-git-repo-check", "-"]
+
+
+class GeminiEngine:
+    name = "gemini"
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    def __init__(self, api_key: str, model: str, http=requests):
+        self.api_key, self.model, self.http = api_key, model, http
+
+    def generate(self, prompt: str, timeout: int = 180) -> str:
+        try:
+            r = self.http.post(self.URL.format(model=self.model),
+                               headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
+                               json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=timeout)
+        except requests.RequestException as e:
+            raise EngineError(f"gemini: 연결 실패 ({e.__class__.__name__})") from e
+        if r.status_code == 429:
+            raise EngineError("gemini: 무료 사용 한도에 도달했습니다")
+        if r.status_code != 200:
+            raise EngineError(f"gemini: HTTP {r.status_code}")
+        try:
+            text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"])
+        except (KeyError, IndexError, ValueError) as e:
+            raise EngineError("gemini: 응답 형식을 읽을 수 없습니다") from e
+        return _check_output(self.name, text)
+
+
+class EngineChain:
+    def __init__(self, engines: list):
+        self.engines = list(engines)
+
+    def generate(self, prompt: str, start: int = 0) -> tuple[str, str]:
+        errors: dict[str, str] = {}
+        n = len(self.engines)
+        for i in range(n):
+            eng = self.engines[(start + i) % n]
+            try:
+                return eng.generate(prompt), eng.name
+            except EngineError as e:
+                errors[eng.name] = str(e)
+        raise AllEnginesFailed(errors)
+
+
+def build_chain(settings, env: dict, which=shutil.which) -> EngineChain:
+    engines = []
+    for name in settings.engines:
+        if name == "claude" and which("claude"):
+            engines.append(ClaudeCliEngine(exe=which("claude")))
+        elif name == "codex" and which("codex"):
+            engines.append(CodexCliEngine(exe=which("codex")))
+        elif name == "gemini" and env.get("GEMINI_API_KEY"):
+            engines.append(GeminiEngine(env["GEMINI_API_KEY"], settings.gemini_model))
+    if not engines:
+        raise AllEnginesFailed({})
+    return EngineChain(engines)
