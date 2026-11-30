@@ -206,3 +206,61 @@ def render_post(post, pool, settings, out_dir: Path) -> RenderResult:
 
     return RenderResult(files=files, background=None if used_fallback else bg_path.name,
                         used_fallback=used_fallback)
+
+
+SINGLE_POINTS = 3
+
+
+def single_card_lines(post) -> list[str]:
+    return [post.title or post.topic, *[f"· {c.heading}" for c in post.cards[:SINGLE_POINTS]], DISCLAIMER]
+
+
+def _prepare(out_dir: Path, pool, settings):
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("card_*.jpg"):
+        old.unlink()
+    size = tuple(settings.card_size)
+    bg_path = pool.pick() if pool is not None else None
+    bg = _load_background(bg_path, size) if bg_path else None
+    used_fallback = bg is None
+    if bg is None:
+        bg = _gradient(size, _hex(settings.accent_color))
+    elif pool is not None:
+        pool.mark_used(bg_path.name)
+    return out_dir, bg, bg_path, used_fallback
+
+
+def render_single(post, pool, settings, out_dir: Path) -> RenderResult:
+    """1장짜리 게시물: 제목 + 핵심 3줄 + 안전 문구."""
+    out_dir, bg, bg_path, used_fallback = _prepare(out_dir, pool, settings)
+    W, H = tuple(settings.card_size)
+    accent = _hex(settings.accent_color)
+    bold, regular = settings.font_bold, settings.font_regular
+    text_w = W - 2 * (MARGIN + PAD)
+    top = 300
+    img = _panel(bg, (MARGIN, top, W - MARGIN, H - MARGIN))
+    d = ImageDraw.Draw(img)
+    x, y = MARGIN + PAD, top + PAD
+    d.text((x, y), post.category, font=_font(bold, 34), fill=accent)
+    y += 64
+    lines, f = fit_text(post.title or post.topic, bold, text_w, 260, 76, 48)
+    y = _draw_lines(d, lines, f, x, y, TEXT) + 16
+    d.rectangle((x, y, x + 96, y + 10), fill=accent)
+    y += 50
+    points = single_card_lines(post)[1:-1]
+    disc_lines, disc_font = fit_text(DISCLAIMER, regular, text_w, 140, 28, 24)
+    disc_h = len(disc_lines) * int(disc_font.size * LINE)
+    lines, f = fit_text("\n".join(points), regular, text_w, H - MARGIN - PAD - disc_h - 30 - y, 48, 32)
+    _draw_lines(d, lines, f, x, y, TEXT)
+    _draw_lines(d, disc_lines, disc_font, x, H - MARGIN - PAD - disc_h, SUB)
+    files = [out_dir / "card_01.jpg"]
+    _save(img, files[0])
+    return RenderResult(files=files, background=None if used_fallback else bg_path.name,
+                        used_fallback=used_fallback)
+
+
+def render(post, pool, settings, out_dir: Path) -> RenderResult:
+    if getattr(post, "format", "carousel") == "single":
+        return render_single(post, pool, settings, out_dir)
+    return render_post(post, pool, settings, out_dir)

@@ -99,7 +99,10 @@ def run(publish_dir: Path, client, now: datetime, daily_cap: int, dry_run: bool 
         checkpoint(f"게시 시작 {pid}")
         for attempt in range(2):
             try:
-                media_id = client.publish_carousel(qp.data["image_urls"], qp.data.get("caption", ""))
+                if qp.data.get("format") == "single":
+                    media_id = client.publish_single(qp.data["image_urls"][0], qp.data.get("caption", ""))
+                else:
+                    media_id = client.publish_carousel(qp.data["image_urls"], qp.data.get("caption", ""))
             except PublishError as e:
                 qp.data["container_ids"] = e.container_ids
                 if e.stage == "publish":

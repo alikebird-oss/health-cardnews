@@ -60,7 +60,8 @@ def export_approved(post, settings) -> Path:
     path = out / "post.json"
     _write_json(path, {"id": post.id, "status": "approved", "scheduled_at": post.scheduled_at,
                        "caption": caption, "image_urls": urls, "media_id": None, "published_at": None,
-                       "container_ids": [], "error": None, "attempt": post.attempts})
+                       "container_ids": [], "error": None, "attempt": post.attempts,
+                       "format": getattr(post, "format", "carousel")})
     return path
 
 

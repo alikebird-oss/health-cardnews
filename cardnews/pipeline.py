@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from .engines import AllEnginesFailed
 from .models import Post
-from .renderer import render_post
+from .renderer import render
 from .safety import run_safety
 from .topics import CATEGORIES
 from .writer import WriterError, generate_post
@@ -76,7 +76,7 @@ def generate_batch(n: int, settings, store, bank, chain, pool, tracker, now: dat
             post.warnings.append(f"안전 검사 오류: 수동 확인 필요 ({e})")
             failures["safety"].append(f"{topic.text}: {e}")
         try:
-            res = render_post(post, pool, settings, settings.data_dir / "images" / post.id)
+            res = render(post, pool, settings, settings.data_dir / "images" / post.id)
         except Exception as e:
             failures["image"].append(f"{topic.text}: {e}")
             continue

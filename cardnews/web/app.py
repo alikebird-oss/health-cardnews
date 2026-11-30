@@ -16,7 +16,7 @@ from flask import Flask, abort, flash, redirect, render_template, request, send_
 from ..engines import AllEnginesFailed
 from ..models import Card, InvalidTransition
 from ..pipeline import STAGE_LABELS, STAGES, assign_slots, generate_batch, pipeline_status
-from ..renderer import render_post
+from ..renderer import render
 from ..safety import DISCLAIMER, run_safety
 from . import setup_routes, wizard_routes
 
@@ -83,7 +83,7 @@ def create_app(deps: Deps) -> Flask:
         raise UserError("앞으로 일주일 동안 빈 업로드 시간이 없습니다")
 
     def rerender(post, pool):
-        res = render_post(post, pool, deps.settings, deps.settings.data_dir / "images" / post.id)
+        res = render(post, pool, deps.settings, deps.settings.data_dir / "images" / post.id)
         post.image_files = [str(f) for f in res.files]
         post.background = res.background
 
@@ -213,6 +213,21 @@ def create_app(deps: Deps) -> Flask:
             raise UserError(str(e))
         flash("다시 올리도록 승인 상태로 돌렸습니다. 'GitHub로 보내기'를 눌러 주세요.")
         return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/format")
+    def change_format(pid):
+        post = get_post(pid)
+        fmt = request.form.get("format")
+        if fmt not in ("carousel", "single"):
+            raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이 게시물은 형식을 바꿀 수 없습니다")
+        post.format = fmt
+        rerender(post, deps.pool if post.background else None)
+        post.status, post.scheduled_at = "draft", None
+        deps.store.update(post)
+        flash("1장 게시물로 바꿨습니다." if fmt == "single" else "카드뉴스로 바꿨습니다.")
+        return redirect(url_for("index") + f"#post-{pid}")
 
     @app.post("/post/<pid>/background")
     def background(pid):

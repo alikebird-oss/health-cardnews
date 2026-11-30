@@ -79,8 +79,10 @@ class InstagramClient:
             waited += POLL_INTERVAL
 
     @staticmethod
-    def validate(image_urls: list[str], caption: str) -> None:
-        if not 2 <= len(image_urls) <= MAX_ITEMS:
+    def validate(image_urls: list[str], caption: str, single: bool = False) -> None:
+        if single and len(image_urls) != 1:
+            raise PublishError("validate", "1장 게시물은 이미지가 정확히 1장이어야 합니다", False)
+        if not single and not 2 <= len(image_urls) <= MAX_ITEMS:
             raise PublishError("validate", f"캐러셀 이미지는 2~{MAX_ITEMS}장이어야 합니다", False)
         if not all(u.lower().split("?")[0].endswith((".jpg", ".jpeg")) for u in image_urls):
             raise PublishError("validate", "인스타 API는 JPEG 이미지만 받습니다", False)
@@ -105,6 +107,18 @@ class InstagramClient:
         self._wait(parent, ids)
         body = self._call("POST", f"{self.base}/{self.ig}/media_publish", "publish", ids,
                           data={"creation_id": parent})
+        return body["id"]
+
+    def publish_single(self, image_url: str, caption: str) -> str:
+        """1장 게시: POST /{ig}/media(image_url, caption) → 상태 확인 → media_publish."""
+        self.validate([image_url], caption, single=True)
+        ids: list[str] = []
+        body = self._call("POST", f"{self.base}/{self.ig}/media", "item", ids,
+                          data={"image_url": image_url, "caption": caption})
+        ids.append(body["id"])
+        self._wait(ids[0], ids)
+        body = self._call("POST", f"{self.base}/{self.ig}/media_publish", "publish", ids,
+                          data={"creation_id": ids[0]})
         return body["id"]
 
     def whoami(self) -> str:

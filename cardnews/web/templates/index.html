@@ -50,7 +50,7 @@
 {% macro post_card(p, editable=True) %}
 <div class="card" id="post-{{ p.id }}">
   <div class="post-head">
-    <div><span class="tag">{{ p.category }}</span><b style="font-size:18px">{{ p.title or p.topic }}</b></div>
+    <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ p.title or p.topic }}</b></div>
     <div class="muted">{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
   {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
@@ -84,6 +84,7 @@
     <form method="post" action="/post/{{ p.id }}/retry"><button>다시 올리기</button></form>
     {% endif %}
     {% if editable %}
+    <form method="post" action="/post/{{ p.id }}/format"><input type="hidden" name="format" value="{{ 'carousel' if p.format == 'single' else 'single' }}"><button class="secondary">{{ '카드뉴스로 바꾸기' if p.format == 'single' else '1장으로 바꾸기' }}</button></form>
     <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="regen"><button class="secondary">배경 바꾸기</button></form>
     <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="template"><button class="secondary">기본 배경</button></form>
     {% if p.background %}<form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="exclude"><button class="secondary">이 배경 빼기</button></form>{% endif %}
