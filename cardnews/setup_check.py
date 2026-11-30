@@ -33,11 +33,11 @@ def run_checks(settings, env: dict, which=shutil.which, runner=subprocess.run, n
 
     claude = which("claude")
     out.append(CheckResult("Claude 로그인", bool(claude),
-                           "" if claude else "Claude 프로그램(claude)이 설치되지 않았거나 찾을 수 없습니다. 연결 설정에서 설치·로그인을 진행해 주세요."))
+                           "설치됨 · 실제 로그인은 연결 설정의 'Claude 로그인' 단계에서 '다시 확인'으로 점검" if claude else "Claude 프로그램(claude)이 설치되지 않았거나 찾을 수 없습니다. 연결 설정에서 설치·로그인을 진행해 주세요."))
 
     codex = which("codex")
     out.append(CheckResult("ChatGPT(Codex) 로그인", bool(codex),
-                           "" if codex else "ChatGPT용 Codex 프로그램이 없습니다. 연결 설정에서 설치·로그인하면 글 엔진이 하나 더 생깁니다. (없어도 Claude로 동작)"))
+                           "설치됨 · 실제 로그인은 연결 설정의 'ChatGPT 연결' 단계에서 점검" if codex else "ChatGPT용 Codex 프로그램이 없습니다. 연결 설정에서 설치·로그인하면 글 엔진이 하나 더 생깁니다. (없어도 Claude로 동작)"))
 
     has_gemini = bool(env.get("GEMINI_API_KEY"))
     out.append(CheckResult("Gemini 키(선택)", True, "등록됨" if has_gemini else "선택 사항입니다. 넣어두면 다른 엔진 한도가 찼을 때 대신 씁니다."))

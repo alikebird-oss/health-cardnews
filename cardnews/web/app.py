@@ -18,7 +18,7 @@ from ..models import Card, InvalidTransition
 from ..pipeline import STAGE_LABELS, STAGES, assign_slots, generate_batch, pipeline_status
 from ..renderer import render_post
 from ..safety import DISCLAIMER, run_safety
-from . import setup_routes
+from . import setup_routes, wizard_routes
 
 POOL_LOW = 10
 ACTIVE = ("approved", "publishing", "published")
@@ -36,6 +36,7 @@ class Deps:
     sync: Callable[[], str] | None = None
     extra: dict | None = None
     env: Callable[[], dict] = lambda: dict(os.environ)
+    wizard: Any = None
 
 
 class UserError(Exception):
@@ -269,6 +270,10 @@ def create_app(deps: Deps) -> Flask:
         return redirect(url_for("index"))
 
     setup_routes.register(app, deps)
+    if deps.wizard is None:
+        from ..wizard import Wizard, WizardState
+        deps.wizard = Wizard(state=WizardState(deps.settings.data_dir / "wizard.json"))
+    wizard_routes.register(app, deps, UserError)
     for hook in (deps.extra or {}).get("register", []):
         hook(app, deps)
     return app

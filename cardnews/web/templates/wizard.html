@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}연결 설정{% endblock %}
+{% block content %}
+<style>
+  .steps { display:flex; gap:4px; margin-bottom:18px; flex-wrap:wrap; }
+  .steps a { flex:1; min-width:90px; text-align:center; padding:10px 4px; border-radius:10px; background:#eef1ef; color:var(--ink); text-decoration:none; font-size:14px; font-weight:700; }
+  .steps a.done { background:#dcefe4; color:#1d5c40; }
+  .steps a.now { outline:3px solid var(--accent); }
+  .big { font-size:17px; line-height:1.6; }
+  form.inline { display:inline-block; margin:4px 6px 4px 0; }
+</style>
+<div class="steps">
+  {% for s in steps %}<a href="/wizard?step={{ s }}" class="{% if s in completed %}done{% endif %} {% if s == step %}now{% endif %}">{% if s in completed %}✓ {% endif %}{{ labels[s] }}</a>{% endfor %}
+</div>
+
+<div class="card big">
+<h2 style="margin-top:0">{{ labels[step] }}</h2>
+
+{% if step == 'check' or step == 'done' %}
+  {% if step == 'done' %}<p>연결 설정이 끝났습니다. 아래에 ❌가 있으면 해당 단계로 돌아가 주세요.</p>{% else %}<p>이 노트북에 필요한 것들이 있는지 확인합니다. ❌ 항목은 다음 단계들에서 하나씩 해결합니다.</p>{% endif %}
+  {% for r in results %}<div class="row" style="padding:6px 0"><span style="width:26px">{% if r.ok %}✅{% else %}❌{% endif %}</span><b style="width:190px">{{ r.name }}</b><span class="muted">{{ r.hint }}</span></div>{% endfor %}
+  {% if step == 'check' %}<form method="post" action="/wizard/check"><button>다음 단계로</button></form>{% else %}<p><a class="btn" href="/">오늘 작업으로 가기</a></p>{% endif %}
+
+{% elif step == 'claude' %}
+  <p>글을 쓰는 데 지금 쓰고 계신 Claude 구독을 사용합니다. 별도 비용이나 API 키는 필요 없습니다.</p>
+  {% if not claude %}<p class="danger">Claude 프로그램(claude)을 찾을 수 없습니다. Claude 데스크톱 앱의 Code 기능이 설치되어 있는지 확인해 주세요.</p>{% endif %}
+  <ol><li><b>로그인 창 열기</b>를 누르면 검은 창이 열립니다.</li><li>그 창에 <code>/login</code> 을 입력하고 안내대로 브라우저에서 로그인합니다.</li><li>창을 닫고 <b>다시 확인</b>을 누릅니다.</li></ol>
+  <form class="inline" method="post" action="/wizard/claude"><input type="hidden" name="action" value="login"><button class="secondary">로그인 창 열기</button></form>
+  <form class="inline" method="post" action="/wizard/claude"><input type="hidden" name="action" value="check"><button onclick="this.textContent='확인 중...'">다시 확인</button></form>
+
+{% elif step == 'codex' %}
+  <p>ChatGPT 구독도 글 엔진으로 함께 씁니다. Claude 한도가 차면 자동으로 넘어갑니다. (건너뛰어도 Claude로 동작합니다)</p>
+  {% if not codex %}
+    {% if not npm %}<p class="notice">설치하려면 먼저 Node.js가 필요합니다. <a href="https://nodejs.org/" target="_blank">nodejs.org</a>에서 LTS 버전을 설치한 뒤 이 프로그램을 다시 켜 주세요.</p>{% endif %}
+    <form class="inline" method="post" action="/wizard/codex"><input type="hidden" name="action" value="install"><button class="secondary">ChatGPT 도구(Codex) 설치 창 열기</button></form>
+  {% endif %}
+  <form class="inline" method="post" action="/wizard/codex"><input type="hidden" name="action" value="login"><button class="secondary">로그인 창 열기</button></form>
+  <form class="inline" method="post" action="/wizard/codex"><input type="hidden" name="action" value="check"><button onclick="this.textContent='확인 중...'">다시 확인</button></form>
+  <form class="inline" method="post" action="/wizard/codex"><input type="hidden" name="action" value="skip"><button class="secondary">건너뛰기</button></form>
+
+{% elif step == 'gemini' %}
+  <p>선택 사항입니다. Claude와 ChatGPT 한도가 모두 찼을 때 쓰는 무료 예비 엔진입니다. 키 받는 법은 <code>docs\SETUP-GUIDE.md</code> 4번을 보세요.</p>
+  <form method="post" action="/wizard/gemini" class="row"><input type="hidden" name="action" value="save"><input name="key" type="password" placeholder="Gemini API 키 붙여 넣기" style="flex:1"><button>저장</button></form>
+  <form class="inline" method="post" action="/wizard/gemini"><input type="hidden" name="action" value="skip"><button class="secondary">건너뛰기</button></form>
+
+{% elif step == 'github' %}
+  <p>노트북이 꺼져 있어도 정해진 시간에 올리도록 GitHub(무료)를 씁니다.</p>
+  {% if github_repo %}<p>✅ 연결된 저장소: <b>{{ github_repo }}</b></p>{% endif %}
+  {% if not gh %}
+    <p class="notice">GitHub CLI(gh)가 설치되어 있지 않습니다. 아래 버튼으로 설치한 뒤 이 프로그램을 껐다 켜 주세요.</p>
+    <form class="inline" method="post" action="/wizard/github"><input type="hidden" name="action" value="install"><button>GitHub CLI 설치 창 열기</button></form>
+  {% else %}
+    <ol><li>GitHub 계정이 없다면 <a href="https://github.com/signup" target="_blank">github.com</a>에서 먼저 만듭니다.</li><li><b>GitHub 로그인 창 열기</b> → 창에 나온 코드를 브라우저에 입력합니다.</li><li>저장소 이름을 정하고 <b>저장소 만들기</b>를 누릅니다.</li></ol>
+    <form class="inline" method="post" action="/wizard/github"><input type="hidden" name="action" value="login"><button class="secondary">GitHub 로그인 창 열기</button></form>
+    <form method="post" action="/wizard/github" class="row" style="margin-top:8px"><input type="hidden" name="action" value="create"><input name="name" value="health-cardnews" style="max-width:280px"><button onclick="this.textContent='만드는 중...'">저장소 만들기</button></form>
+    <p class="muted">저장소는 공개(public)로 만들어집니다. 인스타 API가 이미지를 가져가려면 공개 주소가 필요하기 때문입니다. 비밀 값은 올라가지 않습니다.</p>
+  {% endif %}
+
+{% elif step == 'instagram' %}
+  <p>아래 세 값은 <code>docs\SETUP-GUIDE.md</code> 1번·2번을 따라 발급받습니다. 입력한 값은 이 노트북에 저장하지 않고 GitHub 비밀 보관함으로 바로 보냅니다.</p>
+  <form method="post" action="/wizard/instagram">
+    <label>인스타 계정 ID (숫자)</label><input name="ig_user_id" autocomplete="off">
+    <label>인스타 액세스 토큰</label><input name="ig_token" type="password" autocomplete="off">
+    <label>GitHub 토큰 (github_pat_로 시작, 토큰 자동 갱신용)</label><input name="gh_pat" type="password" autocomplete="off">
+    <p><button onclick="this.textContent='확인하고 저장하는 중...'">확인하고 연결</button></p>
+  </form>
+
+{% elif step == 'backgrounds' %}
+  <p>ChatGPT 앱에서 글씨 없는 배경 이미지를 20~30장 만들어 배경 폴더에 넣어 주세요. 만드는 법은 <code>docs\SETUP-GUIDE.md</code> 3번에 있습니다.</p>
+  <p>지금 쓸 수 있는 배경: <b>{{ pool_size }}장</b> <span class="muted">(새로 넣은 이미지는 자동 검사 후 반영)</span></p>
+  <form class="inline" method="post" action="/wizard/backgrounds"><input type="hidden" name="action" value="open"><button class="secondary">배경 폴더 열기</button></form>
+  <form class="inline" method="post" action="/wizard/backgrounds"><input type="hidden" name="action" value="continue"><button>다음 단계로</button></form>
+{% endif %}
+</div>
+{% endblock %}
