@@ -1,0 +1,48 @@
+"""설정(settings.yaml) 로드."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+import yaml
+
+_PATH_FIELDS = {"data_dir", "pool_dir", "publish_dir"}
+
+
+@dataclass
+class Settings:
+    timezone: str = "Asia/Seoul"
+    daily_cap: int = 8
+    slots: list[str] = field(default_factory=lambda: ["07:30", "08:30", "12:00", "12:40", "19:00", "20:00"])
+    accent_color: str = "#2E7D5B"
+    font_regular: str = "C:/Windows/Fonts/malgun.ttf"
+    font_bold: str = "C:/Windows/Fonts/malgunbd.ttf"
+    engines: list[str] = field(default_factory=lambda: ["claude", "codex", "gemini"])
+    gemini_model: str = "gemini-2.5-flash"
+    card_size: tuple[int, int] = (1080, 1350)
+    github_repo: str = ""
+    branch: str = "main"
+    api_version: str = "v23.0"
+    data_dir: Path = Path("data")
+    pool_dir: Path = Path("data/backgrounds")
+    publish_dir: Path = Path("publish")
+
+    def image_url(self, post_id: str, n: int) -> str:
+        return (f"https://raw.githubusercontent.com/{self.github_repo}/{self.branch}"
+                f"/publish/{post_id}/card_{n:02d}.jpg")
+
+
+def load_settings(path: Path = Path("settings.yaml")) -> Settings:
+    path = Path(path)
+    raw = {}
+    if path.exists():
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    known = {f.name for f in fields(Settings)}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValueError(f"settings.yaml에 알 수 없는 항목이 있습니다: {', '.join(unknown)}")
+    for k in _PATH_FIELDS & set(raw):
+        raw[k] = Path(raw[k])
+    if "card_size" in raw:
+        raw["card_size"] = tuple(raw["card_size"])
+    return Settings(**raw)

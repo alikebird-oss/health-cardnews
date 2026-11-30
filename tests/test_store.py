@@ -1,0 +1,68 @@
+import json
+
+import pytest
+
+from cardnews.models import Card, InvalidTransition, Post
+from cardnews.store import Store, StoreError
+
+
+def make_post(pid="p1", status="draft"):
+    return Post(
+        id=pid, topic="비타민 D와 햇빛", category="음식·영양제", status=status,
+        cards=[Card("햇빛 15분", "비타민 D는 피부에서 만들어져요")],
+        caption="캡션", hashtags=["#건강"], sources=["출처"],
+    )
+
+
+def test_add_get_roundtrip_keeps_korean_text(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post())
+    again = Store(tmp_path / "posts.json").get("p1")
+    assert again.topic == "비타민 D와 햇빛"
+    assert again.cards[0].heading == "햇빛 15분"
+    assert "비타민 D" in (tmp_path / "posts.json").read_text(encoding="utf-8")
+
+
+def test_add_duplicate_id_raises(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post())
+    with pytest.raises(ValueError):
+        st.add(make_post())
+
+
+def test_list_filters_by_status(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post("a"))
+    st.add(make_post("b", status="approved"))
+    assert [p.id for p in st.list("approved")] == ["b"]
+    assert len(st.list()) == 2
+
+
+def test_transition_draft_to_published_raises_invalid_transition(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post())
+    with pytest.raises(InvalidTransition):
+        st.transition("p1", "published")
+    assert st.get("p1").status == "draft"
+
+
+def test_transition_draft_to_approved_ok(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post())
+    assert st.transition("p1", "approved").status == "approved"
+    assert Store(tmp_path / "posts.json").get("p1").status == "approved"
+
+
+def test_corrupt_json_file_raises_clear_error_and_does_not_overwrite(tmp_path):
+    path = tmp_path / "posts.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(StoreError, match="posts.json"):
+        Store(path).list()
+    assert path.read_text(encoding="utf-8") == "{not json"
+
+
+def test_write_is_atomic_no_tmp_left(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post())
+    assert [p.name for p in tmp_path.iterdir()] == ["posts.json"]
+    json.loads((tmp_path / "posts.json").read_text(encoding="utf-8"))
