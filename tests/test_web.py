@@ -235,3 +235,28 @@ def test_index_lists_flagged_backgrounds_with_override_button(tmp_path):
     c.post("/backgrounds/logo.png/override", data={"has_mark": "0"})
     assert [p.name for p in pool.list_images()] == ["logo.png"]
     assert c.get("/backgrounds/..%2Fsecret/file").status_code == 404
+
+
+def _write_status(deps, **data):
+    import json
+    p = deps.settings.publish_dir / "_token_status.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_banner_shows_days_left_from_status_file(ctx, tmp_path):
+    from datetime import timedelta
+    deps, c = ctx
+    deps.settings.publish_dir = tmp_path / "publish"
+    _write_status(deps, refreshed_at=NOW.isoformat(), expires_at=(NOW + timedelta(days=4)).isoformat(), ok=True, error=None)
+    assert "4일" in c.get("/").get_data(as_text=True)
+
+
+def test_banner_red_when_refresh_failed(ctx, tmp_path):
+    from datetime import timedelta
+    deps, c = ctx
+    deps.settings.publish_dir = tmp_path / "publish"
+    _write_status(deps, refreshed_at=NOW.isoformat(), expires_at=(NOW + timedelta(days=40)).isoformat(), ok=False,
+                  error="Session has expired")
+    html = c.get("/").get_data(as_text=True)
+    assert "자동 갱신 실패" in html and "Session has expired" in html
