@@ -123,6 +123,32 @@ def register(app, deps, UserError) -> None:
             flash(f"@{username} 계정을 연결했습니다. 토큰은 GitHub 비밀 보관함에만 저장했습니다.")
             return go(next_step(step))
 
+        if step == "search" and action == "save":
+            import re as _re
+            from ..wizard import update_setting_list
+            ig_id = request.form.get("search_ig_user_id", "").strip()
+            token = request.form.get("fb_token", "").strip()
+            own = request.form.get("own_username", "").strip().lstrip("@")
+            if not ig_id.isdigit() or not token or not own:
+                raise UserError("검색용 인스타 계정 ID(숫자), Facebook 토큰, 내 인스타 아이디를 모두 넣어 주세요.")
+            try:
+                found = w.discovery_check(ig_id, token, own)
+            except ValueError as e:
+                raise UserError(str(e).replace(token, "***"))
+            w.secret_set("fb_token", token)  # Windows 자격 증명 관리자, 파일에는 쓰지 않음
+            update_setting(w.settings_path, "search_ig_user_id", ig_id)
+            names = [n.strip().lstrip("@") for n in _re.split(r"[,\r\n]+", request.form.get("competitors", ""))]
+            names = [n for n in names if _re.fullmatch(r"[A-Za-z0-9._]{1,30}", n)]
+            if names:
+                update_setting_list(w.settings_path, "competitors", names)
+                deps.settings.competitors = names
+            deps.settings.search_ig_user_id = ig_id
+            now = deps.now()
+            save_token_info(deps.settings.data_dir / "fb_token.json", TokenInfo(now, now + timedelta(days=60)))
+            w.state.complete("search")
+            flash(f"검색 연결 완료! 내 계정 게시물 {found}개를 확인했습니다. 참고할 채널 {len(names)}개를 저장했습니다.")
+            return go(next_step(step))
+
         if step == "backgrounds" and action == "open":
             w.open_folder(deps.settings.pool_dir)
             return go(step)

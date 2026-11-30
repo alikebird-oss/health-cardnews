@@ -65,6 +65,20 @@
     <p><button onclick="this.textContent='확인하고 저장하는 중...'">확인하고 연결</button></p>
   </form>
 
+{% elif step == 'search' %}
+  <p>선택 사항입니다. 다른 건강 채널의 인기 게시물을 찾아 "오늘의 인기 게시물 후보"로 보여 줍니다. 인스타 공식 API만 씁니다.</p>
+  <p class="notice">이 기능은 인스타 계정이 <b>페이스북 페이지에 연결</b>되어 있어야 하고, <b>Facebook 로그인 토큰</b>이 따로 필요합니다. 받는 방법은 <code>docs\SETUP-GUIDE.md</code> 5번을 보세요. 해시태그 검색은 Meta 앱 검수 승인 후에만 쓸 수 있습니다.</p>
+  <form method="post" action="/wizard/search">
+    <input type="hidden" name="action" value="save">
+    <label>검색용 인스타 계정 ID (숫자, 페이스북 경로에서 확인한 값)</label><input name="search_ig_user_id" autocomplete="off">
+    <label>Facebook 사용자 토큰 (장기 토큰)</label><input name="fb_token" type="password" autocomplete="off">
+    <label>내 인스타 아이디 (연결 확인용)</label><input name="own_username" placeholder="@my_account">
+    <label>참고할 건강 채널 아이디 (쉼표로 구분, 나중에 승인 화면에서도 고칠 수 있어요)</label><input name="competitors" placeholder="health_channel1, health_channel2">
+    <p><button onclick="this.textContent='확인하는 중...'">확인하고 저장</button></p>
+  </form>
+  <p class="muted">토큰은 파일이 아니라 Windows 자격 증명 관리자에 보관됩니다.</p>
+  <form class="inline" method="post" action="/wizard/search"><input type="hidden" name="action" value="skip"><button class="secondary">건너뛰기</button></form>
+
 {% elif step == 'backgrounds' %}
   <p>ChatGPT 앱에서 글씨 없는 배경 이미지를 20~30장 만들어 배경 폴더에 넣어 주세요. 만드는 법은 <code>docs\SETUP-GUIDE.md</code> 3번에 있습니다.</p>
   <p>지금 쓸 수 있는 배경: <b>{{ pool_size }}장</b> <span class="muted">(새로 넣은 이미지는 자동 검사 후 반영)</span></p>

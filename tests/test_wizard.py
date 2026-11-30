@@ -193,3 +193,41 @@ def test_backgrounds_step_opens_folder(app_ctx):
 def test_done_step_runs_all_checks(app_ctx):
     html = app_ctx.client.get("/wizard?step=done").get_data(as_text=True)
     assert "한글 폰트" in html and "GitHub 저장소" in html
+
+
+def test_search_step_verifies_and_stores_token_in_keyring_only(app_ctx):
+    stored = {}
+    app_ctx.wiz.secret_set = lambda name, value: stored.__setitem__(name, value)
+    checked = []
+    app_ctx.wiz.discovery_check = lambda ig_id, token, username: checked.append((ig_id, token, username)) or 7
+    r = app_ctx.client.post("/wizard/search", data={"action": "save", "search_ig_user_id": "1784",
+                                                    "fb_token": "FB_SECRET_TOKEN", "own_username": "@my_health",
+                                                    "competitors": "health_kr, daily.health"},
+                            follow_redirects=True)
+    assert checked == [("1784", "FB_SECRET_TOKEN", "my_health")]
+    assert stored == {"fb_token": "FB_SECRET_TOKEN"}
+    s = load_settings(app_ctx.root / "settings.yaml")
+    assert s.search_ig_user_id == "1784" and s.competitors == ["health_kr", "daily.health"]
+    assert "search" in app_ctx.wiz.state.completed()
+    for f in app_ctx.root.rglob("*"):
+        if f.is_file():
+            assert b"FB_SECRET_TOKEN" not in f.read_bytes(), f
+    assert "검색 연결" in r.get_data(as_text=True)
+
+
+def test_search_step_bad_token_shows_error_and_stores_nothing(app_ctx):
+    stored = {}
+    app_ctx.wiz.secret_set = lambda name, value: stored.__setitem__(name, value)
+
+    def bad(ig_id, token, username):
+        raise ValueError("검색 실패: Invalid OAuth access token")
+    app_ctx.wiz.discovery_check = bad
+    r = app_ctx.client.post("/wizard/search", data={"action": "save", "search_ig_user_id": "1", "fb_token": "T",
+                                                    "own_username": "me", "competitors": ""})
+    assert r.status_code == 400 and "검색 실패" in r.get_data(as_text=True)
+    assert stored == {}
+
+
+def test_search_step_can_be_skipped(app_ctx):
+    app_ctx.client.post("/wizard/search", data={"action": "skip"})
+    assert "search" in app_ctx.wiz.state.completed()

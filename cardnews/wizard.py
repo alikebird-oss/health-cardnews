@@ -19,9 +19,10 @@ from .engines import ClaudeCliEngine, CodexCliEngine, EngineError
 from .publisher import InstagramClient, PublishError
 from .refresh_job import gh_set_secret
 
-STEPS = ["check", "claude", "codex", "gemini", "github", "instagram", "backgrounds", "done"]
+STEPS = ["check", "claude", "codex", "gemini", "github", "instagram", "search", "backgrounds", "done"]
 STEP_LABELS = {"check": "프로그램 점검", "claude": "Claude 로그인", "codex": "ChatGPT 연결", "gemini": "Gemini (선택)",
-               "github": "GitHub 연결", "instagram": "인스타 연결", "backgrounds": "배경 폴더", "done": "완료"}
+               "github": "GitHub 연결", "instagram": "인스타 연결", "search": "검색 연결(선택)",
+               "backgrounds": "배경 폴더", "done": "완료"}
 
 
 class WizardState:
@@ -136,6 +137,24 @@ def default_engine_check(name: str) -> tuple[bool, str]:
         return False, str(e)
 
 
+def default_discovery_check(ig_user_id: str, fb_token: str, own_username: str) -> int:
+    """내 계정을 Business Discovery로 한 번 조회해 토큰·권한이 맞는지 확인한다. 찾은 게시물 수를 돌려준다."""
+    from .config import load_settings
+    from .trends import DiscoveryClient, DiscoveryError
+
+    s = load_settings(Path("settings.yaml"))
+    try:
+        return len(DiscoveryClient(ig_user_id, fb_token, s.api_version, host=s.fb_api_host)
+                   .business_discovery(own_username, limit=3))
+    except DiscoveryError as e:
+        raise ValueError(str(e)) from None
+
+
+def _default_secret_set(name: str, value: str) -> None:
+    from .secret_store import set_secret
+    set_secret(name, value)
+
+
 def default_open_folder(path: Path) -> None:
     Path(path).mkdir(parents=True, exist_ok=True)
     os.startfile(str(path))  # type: ignore[attr-defined]
@@ -153,3 +172,5 @@ class Wizard:
     set_secret: Callable = gh_set_secret
     engine_check: Callable = default_engine_check
     open_folder: Callable = default_open_folder
+    discovery_check: Callable = default_discovery_check
+    secret_set: Callable = _default_secret_set
