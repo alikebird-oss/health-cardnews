@@ -1,6 +1,7 @@
 """승인 화면 (Flask). 실행: python -m cardnews.web.app"""
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import threading
@@ -87,6 +88,31 @@ def create_app(deps: Deps) -> Flask:
         post.image_files = [str(f) for f in res.files]
         post.background = res.background
 
+    def withdraw(was_status: str) -> None:
+        """승인됐던 게시물이 승인에서 벗어나면 클라우드 예약도 바로 취소한다."""
+        if was_status != "approved" or deps.sync is None:
+            return
+        try:
+            deps.sync()
+            flash("클라우드 예약도 함께 취소했습니다.")
+        except Exception as e:
+            flash(f"⚠ 클라우드에는 아직 승인 상태로 남아 있어 예약 시간에 올라갈 수 있습니다! "
+                  f"인터넷 연결을 확인하고 'GitHub로 보내기'를 꼭 눌러 주세요. ({e})")
+
+    def cloud_still_approved(posts) -> list:
+        pdir = Path(deps.settings.publish_dir)
+        out = []
+        for p in posts:
+            if p.status == "approved":
+                continue
+            pj = pdir / p.id / "post.json"
+            try:
+                if pj.exists() and json.loads(pj.read_text(encoding="utf-8")).get("status") == "approved":
+                    out.append(p)
+            except (OSError, ValueError):
+                continue
+        return out
+
     @app.errorhandler(UserError)
     def user_error(e):
         return render_template("message.html", message=str(e)), 400
@@ -118,6 +144,7 @@ def create_app(deps: Deps) -> Flask:
         flagged = deps.pool.flagged() if hasattr(deps.pool, "flagged") else []
         extra = (deps.extra or {}).get("index_context", lambda: {})()
         extra.setdefault("token_warning", setup_routes.token_warning(deps))
+        extra.setdefault("cloud_pending", cloud_still_approved(posts))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
                                flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER, **extra)
@@ -149,6 +176,7 @@ def create_app(deps: Deps) -> Flask:
         post = get_post(pid)
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
+        was = post.status
         post.title = request.form.get("title", post.title).strip()
         post.caption = request.form.get("caption", post.caption).replace(DISCLAIMER, "").strip()
         post.cards = [Card(request.form.get(f"heading_{i}", c.heading).strip(),
@@ -169,6 +197,7 @@ def create_app(deps: Deps) -> Flask:
         post.scheduled_at = None
         deps.store.update(post)
         flash("수정했습니다. 다시 확인하고 승인해 주세요.")
+        withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 
     @app.post("/post/<pid>/approve")
@@ -184,6 +213,7 @@ def create_app(deps: Deps) -> Flask:
             raise UserError(f"그날은 이미 하루 최대 {deps.settings.daily_cap}개가 예약되어 있습니다. 다른 날짜를 골라 주세요.")
         post.scheduled_at = iso
         post.status = "approved"
+        post.attempts += 1  # 클라우드의 이전 결과보다 새 승인임을 표시
         deps.store.update(post)
         flash(f"승인했습니다. {iso[:16].replace('T', ' ')}에 올라갑니다. 'GitHub로 보내기'를 눌러야 클라우드가 올릴 수 있습니다.")
         return redirect(url_for("index"))
@@ -194,15 +224,19 @@ def create_app(deps: Deps) -> Flask:
             deps.store.transition(pid, "draft")
         except InvalidTransition as e:
             raise UserError(str(e))
+        flash("승인을 취소했습니다.")
+        withdraw("approved")
         return redirect(url_for("index"))
 
     @app.post("/post/<pid>/reject")
     def reject(pid):
+        was = get_post(pid).status
         try:
             deps.store.transition(pid, "rejected")
         except InvalidTransition as e:
             raise UserError(str(e))
         flash("삭제(보관)했습니다.")
+        withdraw(was)
         return redirect(url_for("index"))
 
     @app.post("/post/<pid>/retry")
@@ -222,11 +256,13 @@ def create_app(deps: Deps) -> Flask:
             raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이 게시물은 형식을 바꿀 수 없습니다")
+        was = post.status
         post.format = fmt
         rerender(post, deps.pool if post.background else None)
         post.status, post.scheduled_at = "draft", None
         deps.store.update(post)
         flash("1장 게시물로 바꿨습니다." if fmt == "single" else "카드뉴스로 바꿨습니다.")
+        withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 
     @app.post("/post/<pid>/background")
@@ -237,10 +273,12 @@ def create_app(deps: Deps) -> Flask:
         action = request.form.get("action")
         if action == "exclude" and post.background:
             deps.pool.exclude(post.background)
+        was = post.status
         rerender(post, None if action == "template" else deps.pool)
         if post.status == "approved":
             post.status = "draft"
         deps.store.update(post)
+        withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 
     @app.post("/sync")
@@ -326,7 +364,7 @@ def build_deps(root: Path = Path(".")) -> Deps:
     def do_sync() -> str:
         current = load_settings(root / "settings.yaml")  # 마법사가 github_repo를 채웠을 수 있다
         if not current.github_repo:
-            raise RuntimeError("아직 GitHub 저장소가 연결되지 않았습니다. '연결 설정'을 먼저 진행해 주세요.")
+            return "아직 GitHub 저장소가 연결되지 않았습니다(클라우드 예약 없음). '연결 설정'을 먼저 진행해 주세요."
         return sync_all(root, current, store)
 
     return Deps(

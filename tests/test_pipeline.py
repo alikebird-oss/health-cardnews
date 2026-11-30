@@ -114,3 +114,19 @@ def test_pipeline_status_marks_upload_failed_when_any_post_failed(env):
 def test_pipeline_status_approval_waiting_when_drafts_exist(env):
     env["store"].add(Post(id="a", topic="t", category="c", status="draft"))
     assert pipeline_status(env["store"], env["tracker"])["approval"] == "running"
+
+
+def test_unexpected_exception_in_writer_fails_only_that_post(env, monkeypatch):
+    import cardnews.pipeline as pl
+    real = pl.generate_post
+    calls = {"n": 0}
+
+    def flaky(chain, topic, index):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise AttributeError("'str' object has no attribute 'get'")
+        return real(chain, topic, index)
+    monkeypatch.setattr(pl, "generate_post", flaky)
+    posts = run(env, 3)
+    assert len(posts) == 2
+    assert env["tracker"].get()["write"]["state"] == "failed"

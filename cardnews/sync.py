@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -52,8 +53,10 @@ def export_approved(post, settings) -> Path:
         old.unlink()
     urls = []
     for n, src in enumerate(post.image_files, start=1):
-        shutil.copyfile(src, out / f"card_{n:02d}.jpg")
-        urls.append(settings.image_url(post.id, n))
+        dest = out / f"card_{n:02d}.jpg"
+        shutil.copyfile(src, dest)
+        version = hashlib.sha1(dest.read_bytes()).hexdigest()[:10]
+        urls.append(f"{settings.image_url(post.id, n)}?v={version}")
     caption = post.caption.rstrip()
     if post.hashtags:
         caption += "\n\n" + " ".join(post.hashtags)
@@ -85,7 +88,7 @@ def push(repo_dir: Path, message: str) -> None:
     committed = _git(repo, "diff", "--cached", "--quiet", check=False).returncode != 0
     if committed:
         _git(repo, "commit", "-q", "-m", message)
-    res = _git(repo, "pull", "--rebase", "-q", check=False)
+    res = _git(repo, "pull", "--rebase", "--autostash", "-q", check=False)
     if res.returncode != 0:
         _git(repo, "rebase", "--abort", check=False)
         if committed:  # 내 내보내기 커밋을 되돌리고 publish 폴더를 원래대로. 다음 동기화에서 다시 만든다.
@@ -112,8 +115,9 @@ def pull_statuses(settings, store) -> int:
             post = store.get(data["id"])
         except KeyError:
             continue
-        if data["status"] == "failed" and data.get("attempt", 0) < post.attempts:
-            continue  # 사용자가 이미 다시 올리기를 눌렀다
+        if data["status"] == "failed" and (post.status not in ("approved", "publishing")
+                                           or data.get("attempt", 0) < post.attempts):
+            continue  # 사용자가 이미 고치거나 버렸거나 다시 승인했다
         new = (data["status"], data.get("media_id"), data.get("error"))
         if (post.status, post.media_id, post.error) != new:
             post.status, post.media_id, post.error = new

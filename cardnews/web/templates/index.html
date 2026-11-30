@@ -25,6 +25,7 @@
   {% endfor %}
 </div>
 
+{% if cloud_pending %}<div class="danger"><b>클라우드에 아직 승인 상태로 남은 게시물 {{ cloud_pending|length }}개</b>: {% for p in cloud_pending %}「{{ p.title or p.topic }}」 {% endfor %}— 예약 시간에 올라갈 수 있습니다. <form method="post" action="/sync" style="display:inline"><button>지금 GitHub로 보내서 취소하기</button></form></div>{% endif %}
 {% if token_warning %}<div class="danger">{{ token_warning }} <a href="/wizard">연결 설정에서 토큰 다시 입력</a></div>{% endif %}
 {% if pool_low %}<div class="notice"><b>배경 풀 보충 필요</b>: 지금 쓸 수 있는 배경이 {{ pool_size }}장입니다. ChatGPT 앱에서 글씨 없는 배경을 만들어 <code>{{ pool_dir }}</code> 폴더에 20~30장 넣어 주세요. (없으면 기본 배경을 씁니다)</div>{% endif %}
 {% if pending %}<div class="notice">새 배경 {{ pending }}장을 검사하는 중입니다 (글씨·로고·워터마크 확인). 잠시 뒤 새로고침하면 반영됩니다.</div>{% endif %}

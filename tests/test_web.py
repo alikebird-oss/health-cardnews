@@ -260,3 +260,66 @@ def test_banner_red_when_refresh_failed(ctx, tmp_path):
                   error="Session has expired")
     html = c.get("/").get_data(as_text=True)
     assert "자동 갱신 실패" in html and "Session has expired" in html
+
+
+def _sync_recorder(deps):
+    calls = []
+    deps.sync = lambda: calls.append(1) or "GitHub로 보냈습니다."
+    return calls
+
+
+def test_unapprove_of_approved_post_syncs_cloud_immediately(ctx):
+    # 리뷰 #2: 승인 취소가 바로 클라우드에 반영되어야 한다
+    deps, c = ctx
+    calls = _sync_recorder(deps)
+    add_post(deps, status="approved", scheduled_at="2026-12-01T12:00:00+09:00")
+    c.post("/post/p1/unapprove")
+    assert calls == [1]
+
+
+def test_edit_reject_background_of_approved_post_sync_cloud(ctx):
+    deps, c = ctx
+    calls = _sync_recorder(deps)
+    for i, (url, data) in enumerate([("edit", {"title": "t"}), ("background", {"action": "template"}),
+                                     ("reject", {})]):
+        add_post(deps, pid=f"a{i}", status="approved", scheduled_at="2026-12-01T12:00:00+09:00")
+        c.post(f"/post/a{i}/{url}", data=data)
+    assert len(calls) == 3
+
+
+def test_editing_a_draft_does_not_sync(ctx):
+    deps, c = ctx
+    calls = _sync_recorder(deps)
+    add_post(deps)
+    c.post("/post/p1/edit", data={"title": "t"})
+    assert calls == []
+
+
+def test_withdraw_sync_failure_shows_red_warning(ctx):
+    deps, c = ctx
+
+    def boom():
+        raise RuntimeError("인터넷 연결 없음")
+    deps.sync = boom
+    add_post(deps, status="approved", scheduled_at="2026-12-01T12:00:00+09:00")
+    html = c.post("/post/p1/unapprove", follow_redirects=True).get_data(as_text=True)
+    assert "클라우드" in html and "인터넷 연결 없음" in html
+
+
+def test_banner_lists_posts_still_approved_in_cloud(ctx, tmp_path):
+    import json
+    deps, c = ctx
+    deps.settings.publish_dir = tmp_path / "publish"
+    add_post(deps)  # 로컬은 초안
+    pj = tmp_path / "publish" / "p1" / "post.json"
+    pj.parent.mkdir(parents=True)
+    pj.write_text(json.dumps({"id": "p1", "status": "approved"}), encoding="utf-8")
+    html = c.get("/").get_data(as_text=True)
+    assert "클라우드에 아직 승인 상태" in html and "낮잠 몇 분?" in html
+
+
+def test_approve_bumps_attempt_number(ctx):
+    deps, c = ctx
+    add_post(deps)
+    c.post("/post/p1/approve", data={})
+    assert deps.store.get("p1").attempts == 1

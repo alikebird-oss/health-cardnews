@@ -98,3 +98,9 @@ def test_generated_post_is_draft_with_engine_name_and_fields():
     assert post.title == "햇빛과 비타민 D"
     assert post.hashtags[0] == "#건강"
     assert post.id
+
+
+def test_validate_rejects_string_cards_with_writer_error():
+    # 리뷰 #4: 카드가 문자열 목록이면 AttributeError가 아니라 WriterError
+    with pytest.raises(WriterError):
+        validate_post_dict(good(cards=["첫 카드", "둘째", "셋째", "넷째"]))

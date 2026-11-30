@@ -57,6 +57,8 @@ def validate_post_dict(d: dict) -> None:
     if not isinstance(cards, list) or not MIN_CARDS <= len(cards) <= MAX_CARDS:
         raise WriterError(f"본문 카드는 {MIN_CARDS}~{MAX_CARDS}장이어야 합니다 (현재 {len(cards) if isinstance(cards, list) else 0}장)")
     for i, c in enumerate(cards, 1):
+        if not isinstance(c, dict):
+            raise WriterError(f"{i}번 카드가 heading/body 형식이 아닙니다")
         h, b = c.get("heading", ""), c.get("body", "")
         if not isinstance(h, str) or not h.strip() or len(h) > MAX_HEADING:
             raise WriterError(f"{i}번 카드 heading은 1~{MAX_HEADING}자여야 합니다")

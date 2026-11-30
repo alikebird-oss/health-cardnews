@@ -67,7 +67,7 @@ def generate_batch(n: int, settings, store, bank, chain, pool, tracker, now: dat
     for i, topic in enumerate(topics):
         try:
             post = generate_post(chain, topic, index=offset + i)
-        except (WriterError, AllEnginesFailed) as e:
+        except Exception as e:  # WriterError, AllEnginesFailed, 그 밖의 예상 못한 응답 형식
             failures["write"].append(f"[{topic.category}] {topic.text}: {e}")
             continue
         try:

@@ -57,7 +57,7 @@ def test_export_approved_writes_images_and_post_json_with_raw_urls(tmp_path):
     path = export_approved(make_post(tmp_path), s)
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["status"] == "approved"
-    assert data["image_urls"][0] == "https://raw.githubusercontent.com/me/repo/main/publish/p1/card_01.jpg"
+    assert data["image_urls"][0].split("?v=")[0] == "https://raw.githubusercontent.com/me/repo/main/publish/p1/card_01.jpg"
     assert data["caption"] == "캡션 본문\n\n#건강 #정보"
     assert (tmp_path / "r" / "publish" / "p1" / "card_03.jpg").exists()
 
@@ -162,3 +162,75 @@ def test_sync_all_retry_overwrites_failed_cloud_state(repos, tmp_path):
     store.transition("p1", "approved")
     sync_all(laptop, s, store)
     assert json.loads((laptop / "publish/p1/post.json").read_text(encoding="utf-8"))["status"] == "approved"
+
+
+def test_push_works_with_dirty_tracked_settings_file(repos, tmp_path):
+    # 리뷰 #1: 마법사가 settings.yaml(추적 파일)을 고친 뒤에도 동기화가 되어야 한다
+    remote, laptop, cloud = repos
+    (laptop / "settings.yaml").write_text('github_repo: ""\n', encoding="utf-8")
+    git(laptop, "add", "settings.yaml")
+    git(laptop, "commit", "-q", "-m", "settings")
+    git(laptop, "push", "-q")
+    git(cloud, "pull", "-q")
+    (cloud / "other.txt").write_text("cloud")
+    git(cloud, "add", ".")
+    git(cloud, "commit", "-q", "-m", "cloud")
+    git(cloud, "push", "-q")
+    (laptop / "settings.yaml").write_text('github_repo: "me/repo"\n', encoding="utf-8")
+    store = Store(tmp_path / "posts.json")
+    store.add(make_post(tmp_path))
+    sync_all(laptop, settings_for(laptop), store)
+    git(cloud, "pull", "-q")
+    assert (cloud / "publish/p1/post.json").exists()
+    assert (laptop / "settings.yaml").read_text(encoding="utf-8") == 'github_repo: "me/repo"\n'
+
+
+def test_edited_failed_post_reapproved_is_exported_not_reverted(repos, tmp_path):
+    # 리뷰 #3: 실패 → 수정(초안) → 다시 승인(시도 번호 증가) 후 동기화하면 approved로 나가야 한다
+    remote, laptop, cloud = repos
+    s = settings_for(laptop)
+    store = Store(tmp_path / "posts.json")
+    store.add(make_post(tmp_path))
+    sync_all(laptop, s, store)
+    git(cloud, "pull", "-q")
+    pj = cloud / "publish/p1/post.json"
+    d = json.loads(pj.read_text(encoding="utf-8"))
+    d.update(status="failed", error="x")
+    pj.write_text(json.dumps(d), encoding="utf-8")
+    git(cloud, "commit", "-qam", "failed")
+    git(cloud, "push", "-q")
+    sync_all(laptop, s, store)
+    p = store.get("p1")
+    p.status = "draft"
+    store.update(p)
+    p.status, p.attempts = "approved", p.attempts + 1
+    store.update(p)
+    sync_all(laptop, s, store)
+    assert store.get("p1").status == "approved"
+    assert json.loads((laptop / "publish/p1/post.json").read_text(encoding="utf-8"))["status"] == "approved"
+
+
+def test_pull_statuses_does_not_resurrect_rejected_post_as_failed(tmp_path):
+    s = settings_for(tmp_path / "r")
+    store = Store(tmp_path / "posts.json")
+    post = make_post(tmp_path)
+    store.add(post)
+    path = export_approved(post, s)
+    d = json.loads(path.read_text(encoding="utf-8"))
+    d.update(status="failed", error="x")
+    path.write_text(json.dumps(d), encoding="utf-8")
+    post.status = "rejected"
+    store.update(post)
+    pull_statuses(s, store)
+    assert store.get("p1").status == "rejected"
+
+
+def test_export_image_urls_carry_content_version(tmp_path):
+    # 수정 후 다시 내보내면 URL이 바뀌어 CDN 캐시의 옛 이미지를 인스타가 가져가지 않는다
+    s = settings_for(tmp_path / "r")
+    post = make_post(tmp_path)
+    first = json.loads(export_approved(post, s).read_text(encoding="utf-8"))["image_urls"]
+    assert first[0].split("?")[0].endswith("/publish/p1/card_01.jpg") and "?v=" in first[0]
+    make_image(Path(post.image_files[0]), size=(1080, 1350), color=(10, 200, 10))
+    second = json.loads(export_approved(post, s).read_text(encoding="utf-8"))["image_urls"]
+    assert second[0] != first[0] and second[1] == first[1]
