@@ -66,3 +66,9 @@ def test_write_is_atomic_no_tmp_left(tmp_path):
     st.add(make_post())
     assert [p.name for p in tmp_path.iterdir()] == ["posts.json"]
     json.loads((tmp_path / "posts.json").read_text(encoding="utf-8"))
+
+
+def test_retry_from_failed_increments_attempts(tmp_path):
+    st = Store(tmp_path / "posts.json")
+    st.add(make_post(status="failed"))
+    assert st.transition("p1", "approved").attempts == 1

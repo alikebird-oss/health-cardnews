@@ -261,9 +261,19 @@ def build_deps(root: Path = Path(".")) -> Deps:
     settings = load_settings(root / "settings.yaml")
     data = settings.data_dir
     settings.pool_dir.mkdir(parents=True, exist_ok=True)
+    from ..sync import sync_all
+
     tz = ZoneInfo(settings.timezone)
+    store = Store(data / "posts.json")
+
+    def do_sync() -> str:
+        current = load_settings(root / "settings.yaml")  # 마법사가 github_repo를 채웠을 수 있다
+        if not current.github_repo:
+            raise RuntimeError("아직 GitHub 저장소가 연결되지 않았습니다. '연결 설정'을 먼저 진행해 주세요.")
+        return sync_all(root, current, store)
+
     return Deps(
-        settings=settings, store=Store(data / "posts.json"),
+        settings=settings, store=store, sync=do_sync,
         bank=TopicBank(data / "topics.json", Path(__file__).resolve().parent.parent / "seed_topics.yaml"),
         chain_factory=lambda: build_chain(settings, load_env(root / ".env")),
         pool=BackgroundPool(settings.pool_dir, data / "backgrounds_history.json"),

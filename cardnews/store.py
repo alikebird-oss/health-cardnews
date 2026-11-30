@@ -58,6 +58,8 @@ class Store:
     def transition(self, id: str, new_status: str) -> Post:
         post = self.get(id)
         check_transition(post.status, new_status)
+        if post.status == "failed" and new_status == "approved":
+            post.attempts += 1  # 다시 올리기: 클라우드의 이전 실패 결과보다 새 시도임을 표시
         post.status = new_status
         self.update(post)
         return post
