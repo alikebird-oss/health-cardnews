@@ -26,6 +26,12 @@ class Settings:
     data_dir: Path = Path("data")
     pool_dir: Path = Path("data/backgrounds")
     publish_dir: Path = Path("publish")
+    # 다른 건강 채널·해시태그 검색 (Facebook 로그인 경로, 노트북에서만)
+    competitors: list[str] = field(default_factory=list)
+    hashtags: list[str] = field(default_factory=lambda: ["건강정보", "건강상식"])
+    hashtag_search_enabled: bool = False  # Meta 앱 검수(Instagram Public Content Access) 승인 후 true
+    search_ig_user_id: str = ""
+    fb_api_host: str = "https://graph.facebook.com"
 
     def image_url(self, post_id: str, n: int) -> str:
         return (f"https://raw.githubusercontent.com/{self.github_repo}/{self.branch}"

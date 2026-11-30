@@ -77,6 +77,18 @@ def update_setting(settings_path: Path, key: str, value: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def update_setting_list(settings_path: Path, key: str, values: list[str]) -> None:
+    """settings.yaml의 목록 항목을 YAML 흐름 형식(["a", "b"])으로 바꾼다."""
+    path = Path(settings_path)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    line = f"{key}: {json.dumps(values, ensure_ascii=False)}"
+    if re.search(rf"^{re.escape(key)}:.*$", text, flags=re.M):
+        text = re.sub(rf"^{re.escape(key)}:.*$", lambda m: line, text, flags=re.M)
+    else:
+        text = text.rstrip("\n") + ("\n" if text else "") + line + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
 def _run(runner, cmd):
     return runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
 

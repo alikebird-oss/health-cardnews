@@ -48,6 +48,34 @@
   <form method="post" action="/sync"><button class="secondary">승인한 것 GitHub로 보내기</button></form>
 </div>
 
+<div class="card" id="trends">
+  <div class="row" style="justify-content:space-between"><b>오늘의 인기 게시물 후보</b>
+    <form method="post" action="/trends/search"><button class="secondary">지금 검색</button></form></div>
+  {% if not search_ready %}<p class="notice">검색 연결이 아직 안 되어 있습니다. <a href="/wizard?step=search">연결 설정 → 검색 연결(선택)</a>을 진행하면 다른 건강 채널의 인기 게시물을 찾아 드립니다.</p>{% endif %}
+  {% if searching %}<p class="muted">백그라운드에서 검색 중입니다. 잠시 뒤 새로고침하세요.</p>{% endif %}
+  {% if last_search %}<p class="muted">마지막 검색: {{ last_search.strftime('%m/%d %H:%M') }}</p>{% endif %}
+  {% if trends %}<div class="row" style="align-items:stretch">{% for t in trends %}
+    <form method="post" action="/trends/{{ t.id }}/create" class="card" style="margin:0;width:230px">
+      {% if t.media_url %}<img src="{{ t.media_url }}" alt="" style="width:100%;height:200px;object-fit:cover;border-radius:8px" referrerpolicy="no-referrer">{% endif %}
+      <div><b>{{ t.source }}</b></div>
+      <div class="muted">{% if t.like_count is not none %}좋아요 {{ '{:,}'.format(t.like_count) }} · {% else %}좋아요 숨김 · {% endif %}댓글 {{ '{:,}'.format(t.comments_count) }}</div>
+      <div class="muted" style="height:3.2em;overflow:hidden">{{ t.caption[:80] }}</div>
+      <a href="{{ t.permalink }}" target="_blank" rel="noopener" class="muted">원문 보기</a>
+      <select name="format" style="margin:6px 0"><option value="carousel">카드뉴스로</option><option value="single">1장으로</option></select>
+      <button onclick="this.textContent='만드는 중...'">이걸 참고해서 만들기</button>
+    </form>{% endfor %}</div>
+  {% elif search_ready %}<p class="muted">아직 찾은 후보가 없습니다. 아래에 채널 아이디를 넣고 "지금 검색"을 눌러 보세요.</p>{% endif %}
+  <details style="margin-top:8px"><summary>검색할 채널·해시태그 고치기</summary>
+    <form method="post" action="/trends/settings">
+      <label>참고할 건강 채널 인스타 아이디 (쉼표나 줄바꿈으로 구분, 비즈니스/크리에이터 계정만 검색됨)</label>
+      <textarea name="competitors" rows="3">{{ competitors|join(', ') }}</textarea>
+      <label>해시태그 {% if not hashtag_enabled %}(Meta 앱 검수 승인 후 사용 가능 — 지금은 저장만 됩니다){% endif %}</label>
+      <input name="hashtags" value="{{ hashtags|join(', ') }}">
+      <p><button>저장</button></p>
+    </form>
+  </details>
+</div>
+
 <div class="card">
   <b>참고 게시물로 만들기</b>
   <p class="muted">다른 채널의 인기 게시물 스크린샷을 <code>{{ ref_dir }}</code> 폴더에 넣으면 여기에 나옵니다. 주제·첫 문장 방식·구성만 참고하고 글은 새로 씁니다. (1~2분 걸려요)</p>

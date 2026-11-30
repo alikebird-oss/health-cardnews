@@ -351,3 +351,78 @@ def test_reference_button_creates_draft_with_source_note(ctx, monkeypatch):
     assert len(drafts[0].image_files) == 1
     assert not (refdir / "popular.png").exists() and (refdir / "used" / "popular.png").exists()
     assert c.post("/references/..%2F..%2Fx/create", data={"format": "single"}).status_code == 404
+
+
+def _trend_ctx(deps, tmp_path):
+    from cardnews.trends import TrendItem, TrendStore
+    store = TrendStore(tmp_path / "trends.json")
+    deps.trend_store = store
+    ts = (NOW).strftime("%Y-%m-%dT%H:%M:%S%z")
+    item = TrendItem(id="m1", source="@health_kr", caption="아침 공복 물 한 잔의 놀라운 효과 5가지", like_count=1200,
+                     comments_count=40, media_type="IMAGE", media_url="https://cdn/m1.jpg",
+                     permalink="https://instagram.com/p/m1", timestamp=ts)
+    return store, item
+
+
+def test_trends_section_shows_candidates_and_setup_hint(ctx, tmp_path):
+    deps, c = ctx
+    store, item = _trend_ctx(deps, tmp_path)
+    deps.discovery_factory = lambda: None
+    html = c.get("/").get_data(as_text=True)
+    assert "오늘의 인기 게시물 후보" in html and "검색 연결" in html
+    store.merge([item])
+    html = c.get("/").get_data(as_text=True)
+    assert "@health_kr" in html and "1,200" in html and "https://instagram.com/p/m1" in html
+
+
+def test_search_now_button_merges_results(ctx, tmp_path):
+    deps, c = ctx
+    store, item = _trend_ctx(deps, tmp_path)
+    deps.settings.competitors = ["health_kr"]
+
+    class Disc:
+        def now(self):
+            return NOW
+
+        def business_discovery(self, name, limit=12):
+            return [item]
+    deps.discovery_factory = lambda: Disc()
+    r = c.post("/trends/search", follow_redirects=True)
+    assert "1개" in r.get_data(as_text=True)
+    assert store.get("m1").source == "@health_kr"
+
+
+def test_create_from_trend_makes_draft_and_marks_used(ctx, tmp_path):
+    import json as _json
+    deps, c = ctx
+    store, item = _trend_ctx(deps, tmp_path)
+    store.merge([item])
+
+    class WriteChain:
+        def generate(self, prompt, start=0):
+            if '"issues"' in prompt:
+                return '{"issues": []}', "fake"
+            if "캡션을 읽고" in prompt:
+                return _json.dumps({"topic": "아침 물 한 잔", "category": "음식·영양제", "hook": "숫자",
+                                    "structure": "숫자 목록", "why": "실용적"}, ensure_ascii=False), "fake"
+            return _json.dumps({"title": "아침 물, 왜 좋을까", "cards": [{"heading": "h", "body": "b"}] * 4,
+                                "caption": "c", "hashtags": ["#a"] * 5, "sources": []}, ensure_ascii=False), "fake"
+    deps.chain_factory = lambda: WriteChain()
+    c.post("/trends/m1/create", data={"format": "carousel"})
+    d = deps.store.list("draft")
+    assert len(d) == 1 and d[0].reference == "@health_kr"
+    assert store.get("m1").used is True
+    assert c.post("/trends/nope/create", data={"format": "carousel"}).status_code == 404
+
+
+def test_trend_settings_save_updates_lists(ctx, tmp_path, monkeypatch):
+    from cardnews.config import load_settings
+    deps, c = ctx
+    _trend_ctx(deps, tmp_path)
+    sp = tmp_path / "settings.yaml"
+    sp.write_text('github_repo: ""\n', encoding="utf-8")
+    deps.wizard.settings_path = sp
+    c.post("/trends/settings", data={"competitors": "@health_kr, daily.health\nbad name", "hashtags": "#건강정보 건강상식"})
+    s = load_settings(sp)
+    assert s.competitors == ["health_kr", "daily.health"] and s.hashtags == ["건강정보", "건강상식"]
+    assert deps.settings.competitors == ["health_kr", "daily.health"]

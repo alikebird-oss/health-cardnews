@@ -7,7 +7,7 @@ import secrets
 import threading
 import webbrowser
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta  # noqa: F401
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -40,6 +40,8 @@ class Deps:
     env: Callable[[], dict] = lambda: dict(os.environ)
     wizard: Any = None
     reference_analyzer: Callable[[Path], Any] | None = None
+    discovery_factory: Callable[[], Any] | None = None
+    trend_store: Any = None
 
 
 class UserError(Exception):
@@ -66,6 +68,24 @@ def create_app(deps: Deps) -> Flask:
     app.config["DEPS"] = deps
     tz = ZoneInfo(deps.settings.timezone)
     screening = threading.Event()
+    searching = threading.Event()
+    if deps.trend_store is None:
+        from ..trends import TrendStore
+        deps.trend_store = TrendStore(Path(deps.settings.data_dir) / "trends.json")
+
+    def discovery():
+        try:
+            return deps.discovery_factory() if deps.discovery_factory else None
+        except Exception:
+            return None
+
+    def run_search(client) -> str:
+        from ..trends import search_all
+        new, errors = search_all(client, deps.settings, deps.trend_store)
+        msg = f"인기 게시물 후보 {new}개를 새로 찾았습니다."
+        if errors:
+            msg += " 일부 실패: " + " / ".join(errors[:3])
+        return msg
 
     def active_on(day: date, exclude_id: str | None = None):
         return [p for p in deps.store.list() if p.status in ACTIVE and p.scheduled_at
@@ -148,6 +168,27 @@ def create_app(deps: Deps) -> Flask:
         extra.setdefault("token_warning", setup_routes.token_warning(deps))
         extra.setdefault("cloud_pending", cloud_still_approved(posts))
         extra.setdefault("references", list_references())
+        client = discovery()
+        last = deps.trend_store.last_search()
+        if client is not None and deps.settings.competitors and not searching.is_set() and (
+                last is None or deps.now() - last > timedelta(hours=6)):
+            searching.set()
+
+            def bg_search(c=client):
+                try:
+                    run_search(c)
+                except Exception:
+                    pass
+                finally:
+                    searching.clear()
+            threading.Thread(target=bg_search, daemon=True).start()
+        extra.setdefault("search_ready", client is not None)
+        extra.setdefault("searching", searching.is_set())
+        extra.setdefault("trends", deps.trend_store.ranked(deps.now()))
+        extra.setdefault("last_search", last)
+        extra.setdefault("competitors", deps.settings.competitors)
+        extra.setdefault("hashtags", deps.settings.hashtags)
+        extra.setdefault("hashtag_enabled", deps.settings.hashtag_search_enabled)
         extra.setdefault("ref_dir", str(ref_dir()))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
@@ -331,6 +372,53 @@ def create_app(deps: Deps) -> Flask:
         flash(f"참고 게시물을 바탕으로 새 초안을 만들었습니다: 「{post.title}」. 원문과 비슷한 표현이 있으면 경고로 표시됩니다.")
         return redirect(url_for("index") + f"#post-{post.id}")
 
+    @app.post("/trends/search")
+    def trends_search():
+        client = discovery()
+        if client is None:
+            flash("검색 연결이 아직 안 되어 있습니다. '연결 설정'의 '검색 연결(선택)' 단계를 진행해 주세요.")
+        elif not deps.settings.competitors and not deps.settings.hashtag_search_enabled:
+            flash("검색할 채널 아이디를 먼저 입력해 주세요.")
+        else:
+            flash(run_search(client))
+        return redirect(url_for("index") + "#trends")
+
+    @app.post("/trends/<media_id>/create")
+    def trends_create(media_id):
+        try:
+            item = deps.trend_store.get(media_id)
+        except KeyError:
+            abort(404)
+        fmt = request.form.get("format", "carousel")
+        if fmt not in ("carousel", "single"):
+            raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
+        from ..reference import analyze_reference_text
+        try:
+            insight = analyze_reference_text(chain, item.caption, source=item.source)
+            post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
+        except (ValueError, AllEnginesFailed) as e:
+            raise UserError(str(e))
+        deps.trend_store.mark_used(media_id)
+        flash(f"{item.source}의 인기 게시물을 참고해 새 초안을 만들었습니다: 「{post.title}」")
+        return redirect(url_for("index") + f"#post-{post.id}")
+
+    @app.post("/trends/settings")
+    def trends_settings():
+        import re as _re
+        from ..wizard import update_setting_list
+        names = [n.strip().lstrip("@") for n in _re.split(r"[,\r\n]+", request.form.get("competitors", "")) if n.strip()]
+        names = [n for n in names if _re.fullmatch(r"[A-Za-z0-9._]{1,30}", n)]
+        tags = [t.lstrip("#") for t in _re.split(r"[\s,]+", request.form.get("hashtags", "")) if t.strip("# ")]
+        update_setting_list(deps.wizard.settings_path, "competitors", names)
+        update_setting_list(deps.wizard.settings_path, "hashtags", tags)
+        deps.settings.competitors, deps.settings.hashtags = names, tags
+        flash(f"검색 목록을 저장했습니다. 채널 {len(names)}개, 해시태그 {len(tags)}개.")
+        return redirect(url_for("index") + "#trends")
+
     @app.post("/sync")
     def sync():
         if deps.sync is None:
@@ -425,7 +513,23 @@ def build_deps(root: Path = Path(".")) -> Deps:
                             screener=MarkScreener(data / "background_screening.json")),
         tracker=StageTracker(data / "pipeline.json"), now=lambda: datetime.now(tz),
         env=lambda: load_env(root / ".env"),
+        discovery_factory=lambda: _make_discovery(root, data, tz),
     )
+
+
+def _make_discovery(root: Path, data: Path, tz):
+    """검색 연결이 끝났으면(토큰은 Windows 자격 증명 관리자, IG ID는 settings.yaml) 검색 클라이언트를 만든다."""
+    from ..config import load_settings
+    from ..secret_store import get_secret
+    from ..trends import DiscoveryClient
+
+    s = load_settings(root / "settings.yaml")
+    token = get_secret("fb_token")
+    if not token or not s.search_ig_user_id:
+        return None
+    return DiscoveryClient(s.search_ig_user_id, token, s.api_version, host=s.fb_api_host,
+                           usage_path=data / "hashtag_usage.json", hashtag_enabled=s.hashtag_search_enabled,
+                           now=lambda: datetime.now(tz))
 
 
 def main() -> None:
