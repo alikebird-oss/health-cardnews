@@ -3,4 +3,4 @@ daily_cap: 8
 slots: ["07:30", "08:30", "12:00", "12:40", "19:00", "20:00"]
 accent_color: "#2E7D5B"
 engines: ["claude", "codex", "gemini"]
-github_repo: ""
+github_repo: "alikebird-oss/health-cardnews"
