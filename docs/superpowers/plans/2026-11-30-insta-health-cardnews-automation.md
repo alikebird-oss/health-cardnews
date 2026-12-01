@@ -327,3 +327,34 @@ tests/                    모듈별 test_*.py, test_e2e.py
 - 사용자 결정(2026-11-30): 마크 제외·토큰 갱신·연결 설정을 모두 자동으로 만든다. 자동화가 못 하는 부분(메타 앱 생성과 토큰 발급, GitHub fine-grained 토큰 생성, ChatGPT 앱에서 배경 만들기)만 `docs/SETUP-GUIDE.md`로 안내한다.
 - 이름 일치 확인: `Settings.image_url`, `EngineChain.generate(prompt, start)`, `generate_post(chain, topic, index)`, `run_safety`, `render_post(...) -> RenderResult`, `generate_batch`, `export_approved`, `push`, `pull_statuses`, `publish_job.run`, `refresh_token`, `gh_set_secret`, `MarkScreener.screen`, `run_checks` 모두 정의한 Task와 사용하는 Task가 같다.
 - 열린 사항: Gemini 모델명, 인스타 API 버전/권한, CLI 플래그는 각각 Task 3·9에서 공식 문서와 `--help`로 확인한 값을 설정/문서에 기록한다.
+
+---
+
+## 추가 작업 (2026-11-30 사용자 요청, 스펙 "추가 요구사항" A·B·C)
+
+순서: Task 16 → 17 → 18 → 19, 마지막에 Task 15의 종단 간 테스트를 확장해 다시 돌린다(Task 20).
+Task 12의 CLI 이미지 읽기 방식을 재사용한다.
+
+### Task 16: 1장짜리 게시물 모드
+**Files:** Modify `cardnews/models.py`(`Post.format: str = "carousel"`), `cardnews/renderer.py`(`render_single(post, pool, settings, out_dir) -> RenderResult`: 표지형 1장에 제목 + 핵심 3줄 + 작은 안전 문구), `cardnews/publisher.py`(`publish_single(image_url, caption) -> str`, `validate`는 형식별), `cardnews/sync.py`(post.json에 `format`), `cardnews/publish_job.py`(형식에 따라 호출), `cardnews/web/app.py`(`POST /post/<id>/format` 전환 → 다시 렌더링, 승인 상태면 초안으로); Test: `tests/test_single.py`
+- Tests: `test_render_single_outputs_one_1080x1350_jpeg_with_disclaimer`, `test_publish_single_calls_media_then_publish_without_children`, `test_validate_single_requires_exactly_one_jpeg`, `test_publish_job_uses_single_path_for_single_format`, `test_format_toggle_rerenders_and_returns_to_draft`.
+
+### Task 17: 참고 게시물 분석과 새 글 작성
+**Files:** Create `cardnews/reference.py`, `tests/test_reference.py`; Modify `cardnews/writer.py`, `cardnews/pipeline.py`, `cardnews/web/app.py`, `index.html`
+- `ReferenceInsight(source: str, topic: str, hook: str, structure: str, why: str, source_text: str)`; `analyze_reference_image(path, runner, which) -> ReferenceInsight`(Claude CLI Read 도구, 실패 시 Codex 이미지 첨부); `analyze_reference_text(chain, caption) -> ReferenceInsight`; `generate_from_reference(chain, insight, index, format) -> Post`(프롬프트: "주제·훅 방식·구성만 참고, 문장·표현을 옮기지 말 것"); `similarity_warnings(post, source_text) -> list[str]`(difflib 비율 ≥ 0.5 또는 공통 구절 15자 이상이면 경고).
+- 웹: "참고 게시물" 영역(data/references/ 파일 목록, 형식 선택, "이걸 참고해서 만들기").
+- Tests: `test_analyze_reference_parses_cli_json`, `test_generate_from_reference_prompt_forbids_copying`, `test_similarity_warns_on_copied_sentence`, `test_similarity_quiet_for_original_text`, `test_reference_button_creates_draft_with_source_note`.
+
+### Task 18: 경쟁 채널·해시태그 검색
+**Files:** Create `cardnews/trends.py`, `cardnews/secret_store.py`, `tests/test_trends.py`; Modify `cardnews/config.py`(`competitors: list[str]`, `hashtags: list[str]`, `hashtag_search_enabled: bool = False`, `fb_api_host = "https://graph.facebook.com"`), `cardnews/web/app.py`, `index.html`
+- `secret_store.get(name) / set(name, value)`(keyring, Windows 자격 증명 관리자). `DiscoveryClient(ig_user_id, fb_token, api_version, http)`: `business_discovery(username) -> list[TrendItem]`, `hashtag_top_media(tag) -> list[TrendItem]`(사용 기록으로 7일 30개 상한, 초과 시 오류). 미디어 필드는 구현 시 IG Media 문서로 확인. `TrendItem(id, source, caption, like_count|None, comments_count, media_type, media_url, permalink, timestamp)`; `TrendStore(path)`: `merge(items)`(ID 중복 제거), `ranked(now, limit) -> list[TrendItem]`(참여도 ÷ 경과 시간, 좋아요 숨김은 댓글×10 대용).
+- 웹: "오늘의 인기 게시물 후보" 영역(썸네일, 채널/해시태그, 좋아요·댓글, 캡션 앞부분, 원문 링크) + "지금 검색" + "이걸 참고해서 만들기"(Task 17 `analyze_reference_text` → `generate_from_reference`). 승인 화면을 열 때 마지막 검색 후 6시간이 지났으면 백그라운드로 검색.
+- Tests: `test_business_discovery_request_shape_and_parsing`, `test_hidden_likes_ranked_by_comments`, `test_hashtag_search_disabled_by_default`, `test_hashtag_30_per_7_days_cap`, `test_trend_store_dedupes_by_media_id`, `test_fb_token_never_written_to_files`.
+
+### Task 19: 마법사 "검색 연결(선택)" 단계
+**Files:** Modify `cardnews/wizard.py`, `cardnews/web/wizard_routes.py`, `wizard.html`, `docs/SETUP-GUIDE.md`
+- 단계: Facebook 페이지 연결 안내 → Facebook 사용자 장기 토큰 붙여 넣기 → 내 계정으로 business_discovery 시험 호출로 확인 → keyring 저장, 만료일(60일) 기록 → 경쟁 채널 아이디 입력. 해시태그 검색은 "Meta 앱 검수 승인 후 켜기" 안내.
+- Tests: `test_search_step_verifies_and_stores_token_in_keyring_only`, `test_search_step_saves_competitor_list`.
+
+### Task 20: 종단 간 테스트 확장
+- `tests/test_e2e.py`에 `test_reference_to_single_post_flow`(검색 후보 → 참고 제작 → 1장 승인 → 동기화 → 클라우드 단일 게시) 추가, 전체 스위트 통과.

@@ -1,0 +1,559 @@
+"""승인 화면 (Flask). 실행: python -m cardnews.web.app"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import threading
+import webbrowser
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta  # noqa: F401
+from pathlib import Path
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+from flask import Flask, abort, flash, redirect, render_template, request, send_file, url_for
+
+from ..engines import AllEnginesFailed
+from ..models import Card, InvalidTransition
+from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make_post_from_reference,
+                        pipeline_status)
+from ..renderer import render
+from ..safety import DISCLAIMER, run_safety
+from . import setup_routes, wizard_routes
+
+POOL_LOW = 10
+ACTIVE = ("approved", "publishing", "published")
+
+
+@dataclass
+class Deps:
+    settings: Any
+    store: Any
+    bank: Any
+    chain_factory: Callable[[], Any]
+    pool: Any
+    tracker: Any
+    now: Callable[[], datetime]
+    sync: Callable[[], str] | None = None
+    extra: dict | None = None
+    env: Callable[[], dict] = lambda: dict(os.environ)
+    wizard: Any = None
+    reference_analyzer: Callable[[Path], Any] | None = None
+    discovery_factory: Callable[[], Any] | None = None
+    trend_store: Any = None
+
+
+class UserError(Exception):
+    pass
+
+
+def _parse_local(value: str, tz: ZoneInfo) -> str:
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise UserError("예약 시각 형식이 올바르지 않습니다") from e
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz)
+    return dt.astimezone(tz).isoformat()
+
+
+def _day_of(iso: str, tz: ZoneInfo) -> date:
+    return datetime.fromisoformat(iso).astimezone(tz).date()
+
+
+def create_app(deps: Deps) -> Flask:
+    app = Flask(__name__)
+    app.secret_key = secrets.token_hex(16)
+    app.config["DEPS"] = deps
+    tz = ZoneInfo(deps.settings.timezone)
+    screening = threading.Event()
+    searching = threading.Event()
+    if deps.trend_store is None:
+        from ..trends import TrendStore
+        deps.trend_store = TrendStore(Path(deps.settings.data_dir) / "trends.json")
+
+    def discovery():
+        try:
+            return deps.discovery_factory() if deps.discovery_factory else None
+        except Exception:
+            return None
+
+    def run_search(client) -> str:
+        from ..trends import search_all
+        new, errors = search_all(client, deps.settings, deps.trend_store)
+        msg = f"인기 게시물 후보 {new}개를 새로 찾았습니다."
+        if errors:
+            msg += " 일부 실패: " + " / ".join(errors[:3])
+        return msg
+
+    def active_on(day: date, exclude_id: str | None = None):
+        return [p for p in deps.store.list() if p.status in ACTIVE and p.scheduled_at
+                and p.id != exclude_id and _day_of(p.scheduled_at, tz) == day]
+
+    def next_free_slot(exclude_id: str) -> str:
+        now = deps.now().astimezone(tz)
+        for k in range(8):
+            day = now.date() + timedelta(days=k)
+            taken_posts = active_on(day, exclude_id)
+            if len(taken_posts) >= deps.settings.daily_cap:
+                continue
+            taken = {datetime.fromisoformat(p.scheduled_at) for p in taken_posts}
+            for iso in assign_slots(deps.settings.daily_cap, day, deps.settings):
+                t = datetime.fromisoformat(iso)
+                if t > now and t not in taken:
+                    return iso
+        raise UserError("앞으로 일주일 동안 빈 업로드 시간이 없습니다")
+
+    def rerender(post, pool):
+        res = render(post, pool, deps.settings, deps.settings.data_dir / "images" / post.id)
+        post.image_files = [str(f) for f in res.files]
+        post.background = res.background
+
+    def withdraw(was_status: str) -> None:
+        """승인됐던 게시물이 승인에서 벗어나면 클라우드 예약도 바로 취소한다."""
+        if was_status != "approved" or deps.sync is None:
+            return
+        try:
+            deps.sync()
+            flash("클라우드 예약도 함께 취소했습니다.")
+        except Exception as e:
+            flash(f"⚠ 클라우드에는 아직 승인 상태로 남아 있어 예약 시간에 올라갈 수 있습니다! "
+                  f"인터넷 연결을 확인하고 'GitHub로 보내기'를 꼭 눌러 주세요. ({e})")
+
+    def cloud_still_approved(posts) -> list:
+        """노트북에서는 승인이 아닌데 GitHub(원격 브랜치)에는 아직 approved로 남은 게시물.
+        push가 실패하면 로컬 사본은 cancelled여도 원격은 approved일 수 있으므로 원격을 먼저 본다."""
+        from ..sync import read_remote_post_jsons
+        pdir = Path(deps.settings.publish_dir)
+        candidates = [p for p in posts if p.status != "approved"]
+        remote = read_remote_post_jsons(pdir.parent, [p.id for p in candidates]) if candidates else None
+        out = []
+        for p in candidates:
+            data = remote.get(p.id) if remote is not None else None
+            if remote is None:  # git 저장소가 아니거나 원격이 없으면 로컬 사본으로 판단
+                pj = pdir / p.id / "post.json"
+                try:
+                    data = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else None
+                except (OSError, ValueError):
+                    data = None
+            if data and data.get("status") == "approved":
+                out.append(p)
+        return out
+
+    @app.errorhandler(UserError)
+    def user_error(e):
+        return render_template("message.html", message=str(e)), 400
+
+    @app.get("/")
+    def index():
+        posts = sorted(deps.store.list(), key=lambda p: (p.scheduled_at or "", p.created_at))
+        groups = {
+            "draft": [p for p in posts if p.status == "draft"],
+            "approved": [p for p in posts if p.status in ("approved", "publishing")],
+            "failed": [p for p in posts if p.status == "failed"],
+            "published": [p for p in posts if p.status == "published"][-10:],
+        }
+        tr = deps.tracker.get()
+        status = pipeline_status(deps.store, deps.tracker)
+        stages = [{"key": s, "label": STAGE_LABELS[s], "state": status[s],
+                   "message": tr.get(s, {}).get("message", "")} for s in STAGES]
+        pending = deps.pool.pending() if hasattr(deps.pool, "pending") else []
+        if pending and not screening.is_set():
+            screening.set()
+
+            def work():
+                try:
+                    deps.pool.screener.screen_new(pending)
+                finally:
+                    screening.clear()
+            threading.Thread(target=work, daemon=True).start()
+        pool_size = deps.pool.size()
+        flagged = deps.pool.flagged() if hasattr(deps.pool, "flagged") else []
+        extra = (deps.extra or {}).get("index_context", lambda: {})()
+        extra.setdefault("token_warning", setup_routes.token_warning(deps))
+        extra.setdefault("cloud_pending", cloud_still_approved(posts))
+        extra.setdefault("references", list_references())
+        client = discovery()
+        last = deps.trend_store.last_search()
+        if client is not None and deps.settings.competitors and not searching.is_set() and (
+                last is None or deps.now() - last > timedelta(hours=6)):
+            searching.set()
+
+            def bg_search(c=client):
+                try:
+                    run_search(c)
+                except Exception:
+                    pass
+                finally:
+                    searching.clear()
+            threading.Thread(target=bg_search, daemon=True).start()
+        extra.setdefault("search_ready", client is not None)
+        extra.setdefault("searching", searching.is_set())
+        extra.setdefault("trends", deps.trend_store.ranked(deps.now()))
+        extra.setdefault("last_search", last)
+        extra.setdefault("trend_error", deps.trend_store.last_error())
+        from ..tokens import days_left, load_token_info, needs_warning
+        fb_info = load_token_info(Path(deps.settings.data_dir) / "fb_token.json")
+        extra.setdefault("fb_token_warning", f"검색 토큰 만료까지 {days_left(fb_info, deps.now())}일 남았습니다."
+                         if fb_info and needs_warning(fb_info, deps.now()) else None)
+        extra.setdefault("competitors", deps.settings.competitors)
+        extra.setdefault("hashtags", deps.settings.hashtags)
+        extra.setdefault("hashtag_enabled", deps.settings.hashtag_search_enabled)
+        extra.setdefault("ref_dir", str(ref_dir()))
+        return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
+                               pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
+                               flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER, **extra)
+
+    @app.post("/generate")
+    def generate():
+        try:
+            n = max(1, min(int(request.form.get("n", "5")), deps.settings.daily_cap))
+        except ValueError:
+            raise UserError("만들 개수는 숫자로 입력해 주세요")
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            flash("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 또는 ChatGPT 로그인을 확인해 주세요.")
+            return redirect(url_for("index"))
+        made = generate_batch(n, deps.settings, deps.store, deps.bank, chain, deps.pool, deps.tracker,
+                              deps.now())
+        flash(f"카드뉴스 {len(made)}개를 만들었습니다." + ("" if len(made) == n else " 일부는 실패했습니다. 위 진행 상태를 확인하세요."))
+        return redirect(url_for("index"))
+
+    def get_post(pid):
+        try:
+            return deps.store.get(pid)
+        except KeyError:
+            abort(404)
+
+    @app.post("/post/<pid>/edit")
+    def edit(pid):
+        post = get_post(pid)
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
+        was = post.status
+        post.title = request.form.get("title", post.title).strip()
+        post.caption = request.form.get("caption", post.caption).replace(DISCLAIMER, "").strip()
+        post.cards = [Card(request.form.get(f"heading_{i}", c.heading).strip(),
+                           request.form.get(f"body_{i}", c.body).strip()) for i, c in enumerate(post.cards)]
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            chain = None
+        if chain is None:
+            from ..safety import MANUAL_REVIEW, apply_disclaimer, check_post
+            post.warnings = check_post(post) + [MANUAL_REVIEW]
+            apply_disclaimer(post)
+        else:
+            run_safety(chain, post)
+        if post.reference:  # 참고 게시물로 만든 글은 고친 뒤에도 원문과 다시 비교
+            from ..reference import load_reference_source, similarity_warnings
+            post.warnings += similarity_warnings(post, load_reference_source(deps.settings.data_dir, post.id))
+        pool = deps.pool if post.background else None
+        rerender(post, pool)
+        post.status = "draft"  # 수정하면 다시 승인받아야 한다
+        post.scheduled_at = None
+        deps.store.update(post)
+        flash("수정했습니다. 다시 확인하고 승인해 주세요.")
+        withdraw(was)
+        return redirect(url_for("index") + f"#post-{pid}")
+
+    @app.post("/post/<pid>/approve")
+    def approve(pid):
+        post = get_post(pid)
+        if post.status != "draft":
+            raise UserError("초안 상태의 게시물만 승인할 수 있습니다")
+        if post.warnings and not request.form.get("confirm_warnings"):
+            raise UserError("경고가 있는 게시물입니다. 내용을 확인한 뒤 '경고를 확인했습니다'에 체크하고 승인해 주세요.")
+        raw = request.form.get("scheduled_at", "").strip()
+        iso = _parse_local(raw, tz) if raw else next_free_slot(pid)
+        if len(active_on(_day_of(iso, tz), pid)) >= deps.settings.daily_cap:
+            raise UserError(f"그날은 이미 하루 최대 {deps.settings.daily_cap}개가 예약되어 있습니다. 다른 날짜를 골라 주세요.")
+        post.scheduled_at = iso
+        post.status = "approved"
+        post.attempts += 1  # 클라우드의 이전 결과보다 새 승인임을 표시
+        deps.store.update(post)
+        flash(f"승인했습니다. {iso[:16].replace('T', ' ')}에 올라갑니다. 'GitHub로 보내기'를 눌러야 클라우드가 올릴 수 있습니다.")
+        return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/unapprove")
+    def unapprove(pid):
+        try:
+            deps.store.transition(pid, "draft")
+        except InvalidTransition as e:
+            raise UserError(str(e))
+        flash("승인을 취소했습니다.")
+        withdraw("approved")
+        return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/reject")
+    def reject(pid):
+        was = get_post(pid).status
+        try:
+            deps.store.transition(pid, "rejected")
+        except InvalidTransition as e:
+            raise UserError(str(e))
+        flash("삭제(보관)했습니다.")
+        withdraw(was)
+        return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/retry")
+    def retry(pid):
+        try:
+            deps.store.transition(pid, "approved")
+        except InvalidTransition as e:
+            raise UserError(str(e))
+        flash("다시 올리도록 승인 상태로 돌렸습니다. 'GitHub로 보내기'를 눌러 주세요.")
+        return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/format")
+    def change_format(pid):
+        post = get_post(pid)
+        fmt = request.form.get("format")
+        if fmt not in ("carousel", "single"):
+            raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이 게시물은 형식을 바꿀 수 없습니다")
+        was = post.status
+        post.format = fmt
+        rerender(post, deps.pool if post.background else None)
+        post.status, post.scheduled_at = "draft", None
+        deps.store.update(post)
+        flash("1장 게시물로 바꿨습니다." if fmt == "single" else "카드뉴스로 바꿨습니다.")
+        withdraw(was)
+        return redirect(url_for("index") + f"#post-{pid}")
+
+    @app.post("/post/<pid>/background")
+    def background(pid):
+        post = get_post(pid)
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이 게시물은 배경을 바꿀 수 없습니다")
+        action = request.form.get("action")
+        if action == "exclude" and post.background:
+            deps.pool.exclude(post.background)
+        was = post.status
+        rerender(post, None if action == "template" else deps.pool)
+        if post.status in ("approved", "failed"):  # 바뀐 이미지는 다시 승인받아야 한다
+            post.status, post.scheduled_at = "draft", None
+        deps.store.update(post)
+        withdraw(was)
+        return redirect(url_for("index") + f"#post-{pid}")
+
+    REF_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+    def ref_dir() -> Path:
+        return Path(deps.settings.data_dir) / "references"
+
+    def ref_file(name: str) -> Path:
+        base = ref_dir().resolve()
+        path = (base / name).resolve()
+        if path.parent != base or not path.is_file() or path.suffix.lower() not in REF_EXTS:
+            abort(404)
+        return path
+
+    def list_references() -> list[str]:
+        d = ref_dir()
+        if not d.exists():
+            return []
+        return sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in REF_EXTS)
+
+    @app.get("/references/<path:name>/file")
+    def reference_file(name):
+        return send_file(ref_file(name))
+
+    @app.post("/references/<path:name>/create")
+    def reference_create(name):
+        path = ref_file(name)
+        fmt = request.form.get("format", "carousel")
+        if fmt not in ("carousel", "single"):
+            raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
+        analyzer = deps.reference_analyzer
+        if analyzer is None:
+            from ..reference import analyze_reference_image as analyzer
+        try:
+            insight = analyzer(path)
+            post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
+        except (ValueError, AllEnginesFailed) as e:
+            raise UserError(str(e))
+        used = ref_dir() / "used"
+        used.mkdir(exist_ok=True)
+        path.replace(used / path.name)
+        flash(f"참고 게시물을 바탕으로 새 초안을 만들었습니다: 「{post.title}」. 원문과 비슷한 표현이 있으면 경고로 표시됩니다.")
+        return redirect(url_for("index") + f"#post-{post.id}")
+
+    @app.post("/trends/search")
+    def trends_search():
+        client = discovery()
+        if client is None:
+            flash("검색 연결이 아직 안 되어 있습니다. '연결 설정'의 '검색 연결(선택)' 단계를 진행해 주세요.")
+        elif not deps.settings.competitors and not deps.settings.hashtag_search_enabled:
+            flash("검색할 채널 아이디를 먼저 입력해 주세요.")
+        else:
+            flash(run_search(client))
+        return redirect(url_for("index") + "#trends")
+
+    @app.post("/trends/<media_id>/create")
+    def trends_create(media_id):
+        try:
+            item = deps.trend_store.get(media_id)
+        except KeyError:
+            abort(404)
+        fmt = request.form.get("format", "carousel")
+        if fmt not in ("carousel", "single"):
+            raise UserError("형식은 카드뉴스 또는 1장만 고를 수 있습니다")
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
+        from ..reference import analyze_reference_text
+        try:
+            insight = analyze_reference_text(chain, item.caption, source=item.source)
+            post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
+        except (ValueError, AllEnginesFailed) as e:
+            raise UserError(str(e))
+        deps.trend_store.mark_used(media_id)
+        flash(f"{item.source}의 인기 게시물을 참고해 새 초안을 만들었습니다: 「{post.title}」")
+        return redirect(url_for("index") + f"#post-{post.id}")
+
+    @app.post("/trends/settings")
+    def trends_settings():
+        import re as _re
+        from ..wizard import update_setting_list
+        names = [n.strip().lstrip("@") for n in _re.split(r"[,\r\n]+", request.form.get("competitors", "")) if n.strip()]
+        names = [n for n in names if _re.fullmatch(r"[A-Za-z0-9._]{1,30}", n)]
+        tags = [t.lstrip("#") for t in _re.split(r"[\s,]+", request.form.get("hashtags", "")) if t.strip("# ")]
+        update_setting_list(deps.wizard.settings_path, "competitors", names)
+        update_setting_list(deps.wizard.settings_path, "hashtags", tags)
+        deps.settings.competitors, deps.settings.hashtags = names, tags
+        flash(f"검색 목록을 저장했습니다. 채널 {len(names)}개, 해시태그 {len(tags)}개.")
+        return redirect(url_for("index") + "#trends")
+
+    @app.post("/sync")
+    def sync():
+        if deps.sync is None:
+            flash("아직 GitHub가 연결되지 않았습니다. '연결 설정'을 먼저 진행해 주세요.")
+        else:
+            try:
+                flash(deps.sync())
+            except Exception as e:
+                flash(f"GitHub로 보내지 못했습니다: {e}")
+        return redirect(url_for("index"))
+
+    @app.get("/images/<pid>/<int:n>")
+    def image(pid, n):
+        if not pid.replace("-", "").isalnum():
+            abort(404)
+        path = (deps.settings.data_dir / "images" / pid / f"card_{n:02d}.jpg").resolve()
+        if not path.exists():
+            abort(404)
+        return send_file(path, mimetype="image/jpeg")
+
+    def _pool_file(name: str) -> Path:
+        base = Path(deps.settings.pool_dir).resolve()
+        path = (base / name).resolve()
+        if path.parent != base or not path.is_file():
+            abort(404)
+        return path
+
+    @app.get("/backgrounds/<path:name>/file")
+    def background_file(name):
+        return send_file(_pool_file(name))
+
+    @app.post("/backgrounds/<path:name>/override")
+    def background_override(name):
+        _pool_file(name)
+        screener = getattr(deps.pool, "screener", None)
+        if screener is None:
+            abort(404)
+        screener.override(name, request.form.get("has_mark") == "1")
+        flash("배경 판정을 바꿨습니다.")
+        return redirect(url_for("index"))
+
+    setup_routes.register(app, deps)
+    if deps.wizard is None:
+        from ..wizard import Wizard, WizardState
+        deps.wizard = Wizard(state=WizardState(deps.settings.data_dir / "wizard.json"))
+    wizard_routes.register(app, deps, UserError)
+    for hook in (deps.extra or {}).get("register", []):
+        hook(app, deps)
+    return app
+
+
+def load_env(path: Path = Path(".env")) -> dict:
+    env = dict(os.environ)
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                if v.strip():
+                    env[k.strip()] = v.strip()
+    return env
+
+
+def build_deps(root: Path = Path(".")) -> Deps:
+    from ..backgrounds import BackgroundPool
+    from ..config import load_settings
+    from ..engines import build_chain
+    from ..mark_check import MarkScreener
+    from ..pipeline import StageTracker
+    from ..store import Store
+    from ..topics import TopicBank
+
+    settings = load_settings(root / "settings.yaml")
+    data = settings.data_dir
+    settings.pool_dir.mkdir(parents=True, exist_ok=True)
+    from ..sync import sync_all
+
+    tz = ZoneInfo(settings.timezone)
+    store = Store(data / "posts.json")
+
+    def do_sync() -> str:
+        current = load_settings(root / "settings.yaml")  # 마법사가 github_repo를 채웠을 수 있다
+        if not current.github_repo:
+            return "아직 GitHub 저장소가 연결되지 않았습니다(클라우드 예약 없음). '연결 설정'을 먼저 진행해 주세요."
+        return sync_all(root, current, store)
+
+    return Deps(
+        settings=settings, store=store, sync=do_sync,
+        bank=TopicBank(data / "topics.json", Path(__file__).resolve().parent.parent / "seed_topics.yaml"),
+        chain_factory=lambda: build_chain(settings, load_env(root / ".env")),
+        pool=BackgroundPool(settings.pool_dir, data / "backgrounds_history.json",
+                            screener=MarkScreener(data / "background_screening.json")),
+        tracker=StageTracker(data / "pipeline.json"), now=lambda: datetime.now(tz),
+        env=lambda: load_env(root / ".env"),
+        discovery_factory=lambda: _make_discovery(root, data, tz),
+    )
+
+
+def _make_discovery(root: Path, data: Path, tz):
+    """검색 연결이 끝났으면(토큰은 Windows 자격 증명 관리자, IG ID는 settings.yaml) 검색 클라이언트를 만든다."""
+    from ..config import load_settings
+    from ..secret_store import get_secret
+    from ..trends import DiscoveryClient
+
+    s = load_settings(root / "settings.yaml")
+    token = get_secret("fb_token")
+    if not token or not s.search_ig_user_id:
+        return None
+    return DiscoveryClient(s.search_ig_user_id, token, s.api_version, host=s.fb_api_host,
+                           usage_path=data / "hashtag_usage.json", hashtag_enabled=s.hashtag_search_enabled,
+                           now=lambda: datetime.now(tz))
+
+
+def main() -> None:
+    deps = build_deps()
+    app = create_app(deps)
+    url = "http://127.0.0.1:5000"
+    threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    print(f"카드뉴스 승인 화면: {url}  (이 창을 닫으면 프로그램이 꺼집니다)")
+    app.run(host="127.0.0.1", port=5000, debug=False)
+
+
+if __name__ == "__main__":
+    main()

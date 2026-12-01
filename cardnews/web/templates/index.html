@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .pipeline { display:flex; gap:6px; margin-bottom:16px; }
+  .stage { flex:1; text-align:center; padding:12px 6px; border-radius:10px; background:#eef1ef; font-weight:700; position:relative; }
+  .stage small { display:block; font-weight:400; font-size:12px; color:var(--muted); margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .stage.done { background:#dcefe4; color:#1d5c40; }
+  .stage.running { background:#fff1d6; color:#8a5a00; }
+  .stage.failed { background:#fbdcd8; color:#9b2c22; }
+  .thumbs { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; }
+  .thumbs img { height:200px; border-radius:8px; border:1px solid var(--line); }
+  .post-head { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+  .tag { display:inline-block; font-size:13px; padding:3px 8px; border-radius:20px; background:#eef1ef; margin-right:4px; }
+  .warn { color:var(--warn); font-size:14px; margin:4px 0; }
+  details summary { cursor:pointer; font-weight:700; margin:10px 0; }
+  .cards-edit { display:grid; grid-template-columns:1fr 2fr; gap:6px; }
+  .flagged img { height:120px; border-radius:8px; }
+</style>
+
+<div class="pipeline">
+  {% for s in stages %}
+  <div class="stage {{ s.state }}" title="{{ s.message }}">{{ s.label }}
+    <small>{% if s.state == 'done' %}완료{% elif s.state == 'running' %}진행/대기 중{% elif s.state == 'failed' %}문제 있음{% else %}대기{% endif %}{% if s.message and s.state == 'failed' %} · {{ s.message }}{% endif %}</small>
+  </div>
+  {% endfor %}
+</div>
+
+{% if cloud_pending %}<div class="danger"><b>클라우드에 아직 승인 상태로 남은 게시물 {{ cloud_pending|length }}개</b>: {% for p in cloud_pending %}「{{ p.title or p.topic }}」 {% endfor %}— 예약 시간에 올라갈 수 있습니다. <form method="post" action="/sync" style="display:inline"><button>지금 GitHub로 보내서 취소하기</button></form></div>{% endif %}
+{% if token_warning %}<div class="danger">{{ token_warning }} <a href="/wizard">연결 설정에서 토큰 다시 입력</a></div>{% endif %}
+{% if pool_low %}<div class="notice"><b>배경 풀 보충 필요</b>: 지금 쓸 수 있는 배경이 {{ pool_size }}장입니다. ChatGPT 앱에서 글씨 없는 배경을 만들어 <code>{{ pool_dir }}</code> 폴더에 20~30장 넣어 주세요. (없으면 기본 배경을 씁니다)</div>{% endif %}
+{% if pending %}<div class="notice">새 배경 {{ pending }}장을 검사하는 중입니다 (글씨·로고·워터마크 확인). 잠시 뒤 새로고침하면 반영됩니다.</div>{% endif %}
+{% if flagged %}
+<div class="card flagged"><b>마크 감지로 제외된 배경 {{ flagged|length }}장</b>
+  <div class="row">{% for r in flagged %}
+    <form method="post" action="/backgrounds/{{ r.name }}/override" class="card" style="margin:0">
+      <img src="/backgrounds/{{ r.name }}/file" alt=""><div class="muted">{{ r.reason }}</div>
+      <input type="hidden" name="has_mark" value="0"><button class="secondary">마크 없음으로 표시</button>
+    </form>{% endfor %}</div>
+</div>
+{% endif %}
+
+<div class="card row">
+  <form method="post" action="/generate" class="row" style="flex:1">
+    <label>새로 만들 개수</label>
+    <input type="number" name="n" value="5" min="1" max="8" style="width:80px">
+    <button onclick="this.textContent='만드는 중... (몇 분 걸려요)'">카드뉴스 만들기</button>
+  </form>
+  <form method="post" action="/sync"><button class="secondary">승인한 것 GitHub로 보내기</button></form>
+</div>
+
+<div class="card" id="trends">
+  <div class="row" style="justify-content:space-between"><b>오늘의 인기 게시물 후보</b>
+    <form method="post" action="/trends/search"><button class="secondary">지금 검색</button></form></div>
+  {% if not search_ready %}<p class="notice">검색 연결이 아직 안 되어 있습니다. <a href="/wizard?step=search">연결 설정 → 검색 연결(선택)</a>을 진행하면 다른 건강 채널의 인기 게시물을 찾아 드립니다.</p>{% endif %}
+  {% if trend_error %}<p class="danger">최근 검색 문제: {{ trend_error }}{% if 'expired' in trend_error or 'token' in trend_error.lower() %} — <a href="/wizard?step=search">검색 연결에서 토큰을 다시 넣어 주세요</a>{% endif %}</p>{% endif %}
+  {% if fb_token_warning %}<p class="notice">{{ fb_token_warning }} <a href="/wizard?step=search">검색 연결에서 새 토큰 넣기</a></p>{% endif %}
+  {% if searching %}<p class="muted">백그라운드에서 검색 중입니다. 잠시 뒤 새로고침하세요.</p>{% endif %}
+  {% if last_search %}<p class="muted">마지막 검색: {{ last_search.strftime('%m/%d %H:%M') }}</p>{% endif %}
+  {% if trends %}<div class="row" style="align-items:stretch">{% for t in trends %}
+    <form method="post" action="/trends/{{ t.id }}/create" class="card" style="margin:0;width:230px">
+      {% if t.media_url %}<img src="{{ t.media_url }}" alt="" style="width:100%;height:200px;object-fit:cover;border-radius:8px" referrerpolicy="no-referrer">{% endif %}
+      <div><b>{{ t.source }}</b></div>
+      <div class="muted">{% if t.like_count is not none %}좋아요 {{ '{:,}'.format(t.like_count) }} · {% else %}좋아요 숨김 · {% endif %}댓글 {{ '{:,}'.format(t.comments_count) }}</div>
+      <div class="muted" style="height:3.2em;overflow:hidden">{{ t.caption[:80] }}</div>
+      <a href="{{ t.permalink }}" target="_blank" rel="noopener" class="muted">원문 보기</a>
+      <select name="format" style="margin:6px 0"><option value="carousel">카드뉴스로</option><option value="single">1장으로</option></select>
+      <button onclick="this.textContent='만드는 중...'">이걸 참고해서 만들기</button>
+    </form>{% endfor %}</div>
+  {% elif search_ready %}<p class="muted">아직 찾은 후보가 없습니다. 아래에 채널 아이디를 넣고 "지금 검색"을 눌러 보세요.</p>{% endif %}
+  <details style="margin-top:8px"><summary>검색할 채널·해시태그 고치기</summary>
+    <form method="post" action="/trends/settings">
+      <label>참고할 건강 채널 인스타 아이디 (쉼표나 줄바꿈으로 구분, 비즈니스/크리에이터 계정만 검색됨)</label>
+      <textarea name="competitors" rows="3">{{ competitors|join(', ') }}</textarea>
+      <label>해시태그 {% if not hashtag_enabled %}(Meta 앱 검수 승인 후 사용 가능 — 지금은 저장만 됩니다){% endif %}</label>
+      <input name="hashtags" value="{{ hashtags|join(', ') }}">
+      <p><button>저장</button></p>
+    </form>
+  </details>
+</div>
+
+<div class="card">
+  <b>참고 게시물로 만들기</b>
+  <p class="muted">다른 채널의 인기 게시물 스크린샷을 <code>{{ ref_dir }}</code> 폴더에 넣으면 여기에 나옵니다. 주제·첫 문장 방식·구성만 참고하고 글은 새로 씁니다. (1~2분 걸려요)</p>
+  {% if references %}<div class="row">{% for r in references %}
+    <form method="post" action="/references/{{ r }}/create" class="card" style="margin:0;width:220px">
+      <img src="/references/{{ r }}/file" alt="" style="width:100%;border-radius:8px">
+      <div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r }}</div>
+      <select name="format" style="margin:6px 0"><option value="carousel">카드뉴스로</option><option value="single">1장으로</option></select>
+      <button onclick="this.textContent='만드는 중...'">이걸 참고해서 만들기</button>
+    </form>{% endfor %}</div>
+  {% else %}<p class="muted">아직 넣은 참고 게시물이 없습니다.</p>{% endif %}
+</div>
+
+{% macro post_card(p, editable=True) %}
+<div class="card" id="post-{{ p.id }}">
+  <div class="post-head">
+    <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ p.title or p.topic }}</b></div>
+    <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
+  </div>
+  {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
+  {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
+  <div class="thumbs">{% for f in p.image_files %}<img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">{% endfor %}</div>
+  {% if editable %}
+  <details><summary>글 고치기</summary>
+    <form method="post" action="/post/{{ p.id }}/edit">
+      <label>제목</label><input name="title" value="{{ p.title }}">
+      <div class="cards-edit" style="margin-top:8px">
+        {% for c in p.cards %}<input name="heading_{{ loop.index0 }}" value="{{ c.heading }}"><input name="body_{{ loop.index0 }}" value="{{ c.body }}">{% endfor %}
+      </div>
+      <label>캡션 (안전 문구는 자동으로 붙어요)</label>
+      <textarea name="caption" rows="5">{{ p.caption.replace(disclaimer, '').strip() }}</textarea>
+      <p class="muted">해시태그: {{ p.hashtags|join(' ') }}</p>
+      <p class="muted">출처 후보: {{ p.sources|join(', ') }}</p>
+      <button>수정 저장</button>
+    </form>
+  </details>
+  {% endif %}
+  <div class="row" style="margin-top:8px">
+    {% if p.status == 'draft' %}
+    <form method="post" action="/post/{{ p.id }}/approve" class="row">
+      <input type="datetime-local" name="scheduled_at" style="width:auto" title="비워 두면 다음 빈 시간으로 예약">
+      {% if p.warnings %}<label><input type="checkbox" name="confirm_warnings" value="1" style="width:auto"> 경고를 확인했습니다</label>{% endif %}
+      <button>승인</button>
+    </form>
+    {% elif p.status == 'approved' %}
+    <form method="post" action="/post/{{ p.id }}/unapprove"><button class="secondary">승인 취소</button></form>
+    {% elif p.status == 'failed' %}
+    <form method="post" action="/post/{{ p.id }}/retry"><button>다시 올리기</button></form>
+    {% endif %}
+    {% if editable %}
+    <form method="post" action="/post/{{ p.id }}/format"><input type="hidden" name="format" value="{{ 'carousel' if p.format == 'single' else 'single' }}"><button class="secondary">{{ '카드뉴스로 바꾸기' if p.format == 'single' else '1장으로 바꾸기' }}</button></form>
+    <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="regen"><button class="secondary">배경 바꾸기</button></form>
+    <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="template"><button class="secondary">기본 배경</button></form>
+    {% if p.background %}<form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="exclude"><button class="secondary">이 배경 빼기</button></form>{% endif %}
+    <form method="post" action="/post/{{ p.id }}/reject" onsubmit="return confirm('이 게시물을 버릴까요?')"><button class="bad">버리기</button></form>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+<h2>승인 기다리는 초안 ({{ groups.draft|length }})</h2>
+{% for p in groups.draft %}{{ post_card(p) }}{% else %}<p class="muted">초안이 없습니다. 위에서 "카드뉴스 만들기"를 눌러 보세요.</p>{% endfor %}
+
+{% if groups.failed %}<h2>올리기 실패 ({{ groups.failed|length }})</h2>{% for p in groups.failed %}{{ post_card(p) }}{% endfor %}{% endif %}
+
+<h2>예약됨 ({{ groups.approved|length }})</h2>
+{% for p in groups.approved %}{{ post_card(p, p.status == 'approved') }}{% else %}<p class="muted">예약된 게시물이 없습니다.</p>{% endfor %}
+
+{% if groups.published %}<h2>최근 올라간 게시물</h2>{% for p in groups.published %}{{ post_card(p, False) }}{% endfor %}{% endif %}
+{% endblock %}

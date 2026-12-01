@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>상태 점검</h2>
+<div class="card">
+  {% for r in results %}
+  <div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)">
+    <span style="font-size:20px;width:28px">{% if r.ok %}✅{% else %}❌{% endif %}</span>
+    <b style="width:200px">{{ r.name }}</b>
+    <span class="muted">{{ r.hint }}</span>
+  </div>
+  {% endfor %}
+</div>
+<p><a class="btn" href="/wizard">연결 설정 이어서 하기</a></p>
+{% endblock %}
