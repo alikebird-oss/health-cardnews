@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import Protocol
 
 import requests
@@ -46,6 +48,15 @@ def _check_output(name: str, text: str) -> str:
     return text.strip()
 
 
+def isolated_dir() -> str:
+    """프로젝트 폴더(.env 등)가 아닌 빈 임시 폴더. CLI 에이전트가 남의 글을 읽을 때 손닿는 파일이 없게 한다."""
+    d = Path(tempfile.gettempdir()) / "cardnews-empty"
+    d.mkdir(exist_ok=True)
+    if any(d.iterdir()):
+        d = Path(tempfile.mkdtemp(prefix="cardnews-empty-"))
+    return str(d)
+
+
 class _CliEngine:
     name = ""
     args: list[str] = []
@@ -57,7 +68,7 @@ class _CliEngine:
     def generate(self, prompt: str, timeout: int = 180) -> str:
         try:
             res = self.runner([self.exe, *self.args], input=prompt, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout)
+                              encoding="utf-8", errors="replace", timeout=timeout, cwd=isolated_dir())
         except subprocess.TimeoutExpired as e:
             raise EngineError(f"{self.name}: 시간 초과({timeout}초)") from e
         except OSError as e:

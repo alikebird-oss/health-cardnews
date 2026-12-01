@@ -103,3 +103,23 @@ def similarity_warnings(post, source_text: str) -> list[str]:
             warnings.append(f"참고 게시물과 같은 문장이 있습니다: 「{p[m.a:m.a + m.size]}」 직접 바꿔 써 주세요.")
             break
     return warnings
+
+
+def _meta_path(data_dir: Path, post_id: str) -> Path:
+    return Path(data_dir) / "references" / "meta" / f"{post_id}.json"
+
+
+def save_reference_source(data_dir: Path, post_id: str, source_text: str) -> None:
+    """원문은 posts.json·공개 저장소가 아닌 노트북의 data/ 안에만 둔다(유사도 재검사용)."""
+    import json
+    path = _meta_path(data_dir, post_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"source_text": source_text}, ensure_ascii=False), encoding="utf-8")
+
+
+def load_reference_source(data_dir: Path, post_id: str) -> str:
+    import json
+    try:
+        return json.loads(_meta_path(data_dir, post_id).read_text(encoding="utf-8")).get("source_text", "")
+    except (OSError, ValueError):
+        return ""

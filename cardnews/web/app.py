@@ -122,17 +122,23 @@ def create_app(deps: Deps) -> Flask:
                   f"인터넷 연결을 확인하고 'GitHub로 보내기'를 꼭 눌러 주세요. ({e})")
 
     def cloud_still_approved(posts) -> list:
+        """노트북에서는 승인이 아닌데 GitHub(원격 브랜치)에는 아직 approved로 남은 게시물.
+        push가 실패하면 로컬 사본은 cancelled여도 원격은 approved일 수 있으므로 원격을 먼저 본다."""
+        from ..sync import read_remote_post_jsons
         pdir = Path(deps.settings.publish_dir)
+        candidates = [p for p in posts if p.status != "approved"]
+        remote = read_remote_post_jsons(pdir.parent, [p.id for p in candidates]) if candidates else None
         out = []
-        for p in posts:
-            if p.status == "approved":
-                continue
-            pj = pdir / p.id / "post.json"
-            try:
-                if pj.exists() and json.loads(pj.read_text(encoding="utf-8")).get("status") == "approved":
-                    out.append(p)
-            except (OSError, ValueError):
-                continue
+        for p in candidates:
+            data = remote.get(p.id) if remote is not None else None
+            if remote is None:  # git 저장소가 아니거나 원격이 없으면 로컬 사본으로 판단
+                pj = pdir / p.id / "post.json"
+                try:
+                    data = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else None
+                except (OSError, ValueError):
+                    data = None
+            if data and data.get("status") == "approved":
+                out.append(p)
         return out
 
     @app.errorhandler(UserError)
@@ -186,6 +192,11 @@ def create_app(deps: Deps) -> Flask:
         extra.setdefault("searching", searching.is_set())
         extra.setdefault("trends", deps.trend_store.ranked(deps.now()))
         extra.setdefault("last_search", last)
+        extra.setdefault("trend_error", deps.trend_store.last_error())
+        from ..tokens import days_left, load_token_info, needs_warning
+        fb_info = load_token_info(Path(deps.settings.data_dir) / "fb_token.json")
+        extra.setdefault("fb_token_warning", f"검색 토큰 만료까지 {days_left(fb_info, deps.now())}일 남았습니다."
+                         if fb_info and needs_warning(fb_info, deps.now()) else None)
         extra.setdefault("competitors", deps.settings.competitors)
         extra.setdefault("hashtags", deps.settings.hashtags)
         extra.setdefault("hashtag_enabled", deps.settings.hashtag_search_enabled)
@@ -236,6 +247,9 @@ def create_app(deps: Deps) -> Flask:
             apply_disclaimer(post)
         else:
             run_safety(chain, post)
+        if post.reference:  # 참고 게시물로 만든 글은 고친 뒤에도 원문과 다시 비교
+            from ..reference import load_reference_source, similarity_warnings
+            post.warnings += similarity_warnings(post, load_reference_source(deps.settings.data_dir, post.id))
         pool = deps.pool if post.background else None
         rerender(post, pool)
         post.status = "draft"  # 수정하면 다시 승인받아야 한다
@@ -320,8 +334,8 @@ def create_app(deps: Deps) -> Flask:
             deps.pool.exclude(post.background)
         was = post.status
         rerender(post, None if action == "template" else deps.pool)
-        if post.status == "approved":
-            post.status = "draft"
+        if post.status in ("approved", "failed"):  # 바뀐 이미지는 다시 승인받아야 한다
+            post.status, post.scheduled_at = "draft", None
         deps.store.update(post)
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")

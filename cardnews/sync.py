@@ -145,3 +145,35 @@ def sync_all(repo_dir: Path, settings, store) -> str:
             cancelled += 1
     push(repo, f"게시물 동기화: 승인 {exported}, 취소 {cancelled}")
     return f"GitHub로 보냈습니다. 예약 {exported}개, 취소 {cancelled}개, 클라우드 결과 반영 {updated}개."
+
+
+def read_remote_post_jsons(repo_dir: Path, post_ids: list[str]) -> dict[str, dict] | None:
+    """원격 추적 브랜치(@{u}, 없으면 origin/HEAD)의 publish/<id>/post.json 들을 한 번에 읽는다.
+    git 저장소가 아니거나 원격 브랜치가 없으면 None."""
+    repo = Path(repo_dir)
+    ref = None
+    for cand in ("@{u}", "origin/HEAD", "origin/main"):
+        if _git(repo, "rev-parse", "--verify", "-q", cand, check=False).returncode == 0:
+            ref = cand
+            break
+    if ref is None:
+        return None
+    query = "".join(f"{ref}:publish/{pid}/post.json\n" for pid in post_ids).encode("utf-8")
+    res = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, input=query, capture_output=True)
+    if res.returncode != 0:
+        return None
+    out: dict[str, dict] = {}
+    data, pos = res.stdout, 0
+    for pid in post_ids:
+        nl = data.index(b"\n", pos)
+        header = data[pos:nl].decode("utf-8", "replace").split()
+        pos = nl + 1
+        if len(header) == 3 and header[1] == "blob":
+            size = int(header[2])
+            body = data[pos:pos + size]
+            pos += size + 1
+            try:
+                out[pid] = json.loads(body.decode("utf-8"))
+            except ValueError:
+                pass
+    return out

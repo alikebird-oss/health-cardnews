@@ -20,6 +20,8 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageStat
 
+from .engines import isolated_dir
+
 PROMPT = ("이미지 파일 {path} 을 열어서 보고 판단해. 이미지 안에 글자, 숫자, 로고, 워터마크, 서명, "
           "AI 생성 표시(반짝이 모양 마크 등)가 하나라도 보이면 has_mark를 true로. "
           'JSON 하나만 출력해: {{"has_mark": true 또는 false, "reason": "한국어 한 문장"}}')
@@ -91,7 +93,7 @@ def ask_about_image(path: Path, prompt_template: str, check, runner=subprocess.r
     for cmd, prompt in attempts:
         try:
             res = runner(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", timeout=timeout, cwd=str(path.parent))
+                         errors="replace", timeout=timeout, cwd=isolated_dir())
         except (subprocess.TimeoutExpired, OSError):
             continue
         if res.returncode != 0:

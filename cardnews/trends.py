@@ -146,15 +146,16 @@ class TrendStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             return {"items": {k: TrendItem(**v) for k, v in raw.get("items", {}).items()},
-                    "last_search": raw.get("last_search")}
+                    "last_search": raw.get("last_search"), "last_error": raw.get("last_error")}
         except (OSError, ValueError, TypeError):
-            return {"items": {}, "last_search": None}
+            return {"items": {}, "last_search": None, "last_error": None}
 
     def _save(self, state: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps({"items": {k: asdict(v) for k, v in state["items"].items()},
-                                   "last_search": state["last_search"]}, ensure_ascii=False, indent=2),
+                                   "last_search": state["last_search"], "last_error": state.get("last_error")},
+                                  ensure_ascii=False, indent=2),
                        encoding="utf-8")
         os.replace(tmp, self.path)
 
@@ -181,6 +182,14 @@ class TrendStore:
         if media_id in state["items"]:
             state["items"][media_id].used = True
             self._save(state)
+
+    def set_error(self, message: str | None) -> None:
+        state = self._load()
+        state["last_error"] = message
+        self._save(state)
+
+    def last_error(self) -> str | None:
+        return self._load().get("last_error")
 
     def last_search(self) -> datetime | None:
         v = self._load()["last_search"]
@@ -212,5 +221,8 @@ def search_all(client: DiscoveryClient, settings, store: TrendStore) -> tuple[in
                 items += client.hashtag_top_media(tag)
             except DiscoveryError as e:
                 errors.append(f"#{tag.lstrip('#')}: {e}")
-    new = store.merge(items, searched_at=client.now())
+    sources = len(settings.competitors) + (len(settings.hashtags) if settings.hashtag_search_enabled else 0)
+    all_failed = sources > 0 and len(errors) >= sources
+    new = store.merge(items, searched_at=None if all_failed else client.now())
+    store.set_error(" / ".join(errors[:3]) if errors else None)
     return new, errors
