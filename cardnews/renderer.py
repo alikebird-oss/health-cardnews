@@ -33,6 +33,25 @@ def _font(path: str, size: int) -> ImageFont.FreeTypeFont:
         raise FileNotFoundError(f"폰트 파일을 찾을 수 없습니다: {path}") from e
 
 
+_NOTDEF_PROBE = "\U000F0000"  # 어떤 폰트에도 없는 문자 → '없는 글자' 모양(네모)의 기준
+_ZERO_WIDTH = {"\ufe0f", "\ufe0e", "\u200d"}  # 이모지 조합용 보이지 않는 문자
+
+
+@lru_cache(maxsize=4096)
+def _has_glyph(font_path: str, ch: str) -> bool:
+    font = _font(font_path, 40)
+    return bytes(font.getmask(ch)) != bytes(font.getmask(_NOTDEF_PROBE))
+
+
+def drawable(text: str, font: ImageFont.FreeTypeFont) -> str:
+    """폰트에 없는 글자(이모지 등)를 빼서 카드에 네모(□)가 찍히지 않게 한다."""
+    path = font.path
+    kept = "".join(ch for ch in text
+                   if ch not in _ZERO_WIDTH and (ch.isspace() or _has_glyph(path, ch)))
+    lines = [" ".join(line.split()) for line in kept.split("\n")]
+    return "\n".join(lines).strip()
+
+
 def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     lines: list[str] = []
     for para in text.split("\n"):
@@ -57,6 +76,7 @@ def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[s
 
 def fit_text(text: str, font_path: str, max_width: int, max_height: int, start_size: int,
              min_size: int) -> tuple[list[str], ImageFont.FreeTypeFont]:
+    text = drawable(text, _font(font_path, start_size))
     size = start_size
     while True:
         font = _font(font_path, size)

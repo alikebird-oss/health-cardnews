@@ -89,3 +89,18 @@ def test_last_card_contains_disclaimer_text():
     lines = last_card_lines(post())
     assert DISCLAIMER in lines
     assert any("질병관리청" in l for l in lines)
+
+
+def test_drawable_removes_glyphs_missing_from_font():
+    # 맑은 고딕에 없는 이모지(✅ 등)는 카드에 네모(□)로 찍히므로 그리기 전에 뺀다
+    from cardnews.renderer import drawable
+    font = ImageFont.truetype(S.font_bold, 60)
+    assert drawable("✅ 연구가 말하는 걸음 수", font) == "연구가 말하는 걸음 수"
+    assert drawable("💡팁: 물 한 잔 🥛", font) == "팁: 물 한 잔"
+    assert drawable("옆으로 넘겨 보세요 → ※ · …", font) == "옆으로 넘겨 보세요 → ※ · …"
+
+
+def test_rendered_lines_contain_no_missing_glyphs(tmp_path):
+    from cardnews.renderer import fit_text
+    lines, font = fit_text("✅ 연구가 말하는 걸음 수", S.font_bold, 800, 300, 76, 48)
+    assert "✅" not in "".join(lines)

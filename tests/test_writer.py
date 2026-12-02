@@ -104,3 +104,9 @@ def test_validate_rejects_string_cards_with_writer_error():
     # 리뷰 #4: 카드가 문자열 목록이면 AttributeError가 아니라 WriterError
     with pytest.raises(WriterError):
         validate_post_dict(good(cards=["첫 카드", "둘째", "셋째", "넷째"]))
+
+
+def test_prompt_forbids_emoji_in_card_text():
+    chain = SeqChain(json.dumps(good(), ensure_ascii=False))
+    generate_post(chain, TOPIC, index=0)
+    assert "이모지" in chain.calls[0][0]
