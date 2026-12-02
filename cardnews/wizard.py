@@ -150,6 +150,19 @@ def default_discovery_check(ig_user_id: str, fb_token: str, own_username: str) -
         raise ValueError(str(e)) from None
 
 
+def default_secret_exists(name: str, repo: str, runner=subprocess.run) -> bool:
+    """GitHub 비밀 보관함에 이미 그 이름의 값이 있는지 (값은 읽지 않고 이름만 확인)."""
+    gh = shutil.which("gh") or r"C:\Program Files\GitHub CLI\gh.exe"
+    try:
+        res = runner([gh, "secret", "list", "--repo", repo], capture_output=True, text=True,
+                     encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if res.returncode != 0:
+        return False
+    return any(line.split("\t")[0].strip() == name for line in (res.stdout or "").splitlines())
+
+
 def _default_secret_set(name: str, value: str) -> None:
     from .secret_store import set_secret
     set_secret(name, value)
@@ -174,3 +187,4 @@ class Wizard:
     open_folder: Callable = default_open_folder
     discovery_check: Callable = default_discovery_check
     secret_set: Callable = _default_secret_set
+    secret_exists: Callable = default_secret_exists

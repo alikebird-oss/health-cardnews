@@ -231,3 +231,27 @@ def test_search_step_bad_token_shows_error_and_stores_nothing(app_ctx):
 def test_search_step_can_be_skipped(app_ctx):
     app_ctx.client.post("/wizard/search", data={"action": "skip"})
     assert "search" in app_ctx.wiz.state.completed()
+
+
+def test_instagram_step_allows_blank_pat_when_secret_already_saved(app_ctx):
+    # GitHub 토큰을 먼저 비밀 보관함에 저장해 둔 경우, 인스타 단계에서 다시 넣지 않아도 된다
+    (app_ctx.root / "settings.yaml").write_text('github_repo: "me/cardnews"\n', encoding="utf-8")
+    app_ctx.wiz.secret_exists = lambda name, repo: name == "GH_SECRETS_PAT"
+    app_ctx.client.post("/wizard/instagram", data={"ig_user_id": "123", "ig_token": "IGTOKEN", "gh_pat": ""})
+    assert set(app_ctx.secrets) == {"IG_USER_ID", "IG_ACCESS_TOKEN"}
+    assert "instagram" in app_ctx.wiz.state.completed()
+
+
+def test_instagram_step_blank_pat_without_saved_secret_is_refused(app_ctx):
+    (app_ctx.root / "settings.yaml").write_text('github_repo: "me/cardnews"\n', encoding="utf-8")
+    app_ctx.wiz.secret_exists = lambda name, repo: False
+    r = app_ctx.client.post("/wizard/instagram", data={"ig_user_id": "123", "ig_token": "IGTOKEN", "gh_pat": ""})
+    assert r.status_code == 400 and "GitHub 토큰" in r.get_data(as_text=True)
+    assert app_ctx.secrets == {}
+
+
+def test_default_secret_exists_reads_gh_secret_list():
+    from cardnews.wizard import default_secret_exists
+    runner = lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="GH_SECRETS_PAT\t2026-12-02T12:44:18Z\n", stderr="")
+    assert default_secret_exists("GH_SECRETS_PAT", "me/repo", runner=runner) is True
+    assert default_secret_exists("IG_ACCESS_TOKEN", "me/repo", runner=runner) is False

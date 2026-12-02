@@ -109,14 +109,19 @@ def register(app, deps, UserError) -> None:
             ig_id = request.form.get("ig_user_id", "").strip()
             token = request.form.get("ig_token", "").strip()
             pat = request.form.get("gh_pat", "").strip()
-            if not ig_id or not token or not pat:
-                raise UserError("인스타 계정 ID, 인스타 토큰, GitHub 토큰을 모두 붙여 넣어 주세요.")
+            if not ig_id or not token:
+                raise UserError("인스타 계정 ID와 인스타 토큰을 붙여 넣어 주세요.")
+            if not pat and not w.secret_exists("GH_SECRETS_PAT", repo):
+                raise UserError("GitHub 토큰(github_pat_...)도 붙여 넣어 주세요. 이미 비밀 보관함에 저장했다면 비워 둬도 됩니다.")
+            values = {"IG_USER_ID": ig_id, "IG_ACCESS_TOKEN": token}
+            if pat:
+                values["GH_SECRETS_PAT"] = pat
             try:
                 username = verify_instagram(ig_id, token, deps.settings.api_version, http=w.http)
-                register_secrets({"IG_USER_ID": ig_id, "IG_ACCESS_TOKEN": token, "GH_SECRETS_PAT": pat}, repo,
-                                 set_secret=w.set_secret)
-            except (ValueError, RuntimeError) as e:
-                raise UserError(str(e).replace(token, "***").replace(pat, "***"))
+                register_secrets(values, repo, set_secret=w.set_secret)
+            except (ValueError, RuntimeError, OSError) as e:
+                msg = str(e).replace(token, "***")
+                raise UserError(msg.replace(pat, "***") if pat else msg)
             now = deps.now()
             save_token_info(deps.settings.data_dir / "token.json", TokenInfo(now, now + timedelta(days=60)))
             w.state.complete("instagram")
