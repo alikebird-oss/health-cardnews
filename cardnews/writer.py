@@ -10,7 +10,7 @@ from .models import Card, Post
 from .topics import Topic
 
 STYLES = ["질문형", "체크리스트형", "숫자로 보는 형", "흔한 오해 바로잡기형"]
-MIN_CARDS, MAX_CARDS = 4, 6
+MIN_CARDS, MAX_CARDS = 3, 4
 MAX_HEADING, MAX_BODY, MAX_TITLE, MAX_CAPTION = 20, 90, 30, 2000
 
 PROMPT = """너는 한국어 인스타그램 건강 정보 카드뉴스 작가야.

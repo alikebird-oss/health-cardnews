@@ -7,7 +7,7 @@ from cardnews.writer import (STYLES, WriterError, generate_post, parse_post_json
                              validate_post_dict)
 
 
-def good(n_cards=5, **over):
+def good(n_cards=4, **over):
     d = {
         "title": "햇빛과 비타민 D",
         "cards": [{"heading": f"포인트 {i}", "body": "짧고 정확한 설명입니다."} for i in range(n_cards)],
@@ -73,7 +73,7 @@ def test_generate_retries_once_with_error_in_prompt_then_succeeds():
     post = generate_post(chain, TOPIC, index=0)
     assert len(chain.calls) == 2
     assert "카드" in chain.calls[1][0] and "이전 응답" in chain.calls[1][0]
-    assert len(post.cards) == 5
+    assert len(post.cards) == 4
 
 
 def test_generate_raises_after_second_invalid_response():
@@ -110,3 +110,12 @@ def test_prompt_forbids_emoji_in_card_text():
     chain = SeqChain(json.dumps(good(), ensure_ascii=False))
     generate_post(chain, TOPIC, index=0)
     assert "이모지" in chain.calls[0][0]
+
+
+def test_body_cards_are_3_to_4_so_posts_have_5_to_6_slides():
+    # 사용자 결정(2026-12-02): 카드뉴스는 표지 + 본문 3~4장 + 마무리 = 5~6장
+    validate_post_dict(good(n_cards=3))
+    validate_post_dict(good(n_cards=4))
+    for n in (2, 5):
+        with pytest.raises(WriterError, match="카드"):
+            validate_post_dict(good(n_cards=n))
