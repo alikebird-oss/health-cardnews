@@ -17,3 +17,10 @@
 ## 막혀 있는 것
 - 메타 개발자 등록: 2026-12-02 "평소에 사용하지 않는 기기" 보안 제한(노트북·휴대폰 브라우저 모두). 며칠 뒤 재시도. 페이스북 앱 "본인입니다" 알림 누르기.
 - 인스타 연결(계정 ID·토큰)과 검색·성과 기능은 메타 등록 후.
+
+## 2026-12-03 메타 앱 설정 중 발견한 변경 사항 (코드 수정 필요)
+- 메타 개발자 등록·앱 생성 완료: 앱 "건강카드뉴스", 이용 사례 "Instagram에서 메시지 및 콘텐츠 관리".
+- 대시보드에는 **통합 로그인(Unified login)** 과 **Facebook 로그인 포함 API** 탭만 있고, 인스타 로그인 단독 탭은 보이지 않음.
+- 통합 로그인: **비즈니스 포트폴리오 필수**, Facebook 페이지 불필요, 호스트 `graph.facebook.com`, 토큰은 Business Integration System User 토큰(SUAT). 개발 모드에서는 "Instagram Tester" 초대를 인스타 웹 설정 > 웹사이트 권한 > 앱 및 웹사이트 > 테스터 초대에서 수락. 계정 ID는 `GET /me/assigned_instagram_accounts?fields=id,username`. 게시 권한 instagram_basic + instagram_content_publish. 비즈니스 검색·해시태그 검색도 같은 방식에서 가능(문서 표기).
+- 토큰 유효기간은 구성(configuration) 만들 때 정함, 갱신은 Business Integration System User Token Management API(business_management 필요). 정확한 기간은 문서에 없음 → 토큰 받은 뒤 확인.
+- **고칠 코드**: publisher 기본 호스트를 `graph.instagram.com` → 설정 가능하게(통합 로그인은 `graph.facebook.com`), 토큰 갱신 job(`graph.instagram.com/refresh_access_token`)은 SUAT에 맞지 않으므로 방식 변경, 마법사의 인스타 단계 안내와 계정 ID 확인(`assigned_instagram_accounts`) 수정, 검색(트렌드)도 같은 토큰 사용 가능.
