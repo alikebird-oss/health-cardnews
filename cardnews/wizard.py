@@ -116,11 +116,27 @@ def create_repo(name: str, runner=subprocess.run) -> str:
     return full
 
 
-def verify_instagram(ig_user_id: str, token: str, api_version: str, http=requests) -> str:
+def verify_instagram(token: str, api_version: str, http=requests, username: str | None = None,
+                     host: str = "https://graph.facebook.com") -> tuple[str, str]:
+    """토큰만으로 연결된 인스타 계정을 찾아 (계정 ID, 사용자 이름)을 돌려준다."""
     try:
-        return InstagramClient(ig_user_id.strip(), token.strip(), api_version, http=http).whoami()
+        accounts = InstagramClient("", token.strip(), api_version, http=http, base_url=host).assigned_accounts()
     except PublishError as e:
-        raise ValueError(f"인스타 토큰을 확인하지 못했습니다. 토큰과 계정 ID를 다시 복사해 주세요. ({e})") from None
+        raise ValueError(f"인스타 토큰을 확인하지 못했습니다. 토큰을 다시 복사해 주세요. ({e})") from None
+    if not accounts:
+        raise ValueError("이 토큰에 연결된 인스타 계정이 없습니다. 앱 역할에서 Instagram 테스터로 추가하고 "
+                         "인스타에서 초대를 수락한 뒤, '계정 추가'로 계정을 연결했는지 확인해 주세요.")
+    wanted = (username or "").strip().lstrip("@").lower()
+    if wanted:
+        for a in accounts:
+            if str(a.get("username", "")).lower() == wanted:
+                return str(a["id"]), str(a["username"])
+        names = ", ".join(str(a.get("username")) for a in accounts)
+        raise ValueError(f"입력한 계정({wanted})을 찾지 못했습니다. 연결된 계정: {names}")
+    if len(accounts) > 1:
+        names = ", ".join(str(a.get("username")) for a in accounts)
+        raise ValueError(f"연결된 계정이 여러 개입니다({names}). 올릴 계정의 사용자 이름을 함께 입력해 주세요.")
+    return str(accounts[0]["id"]), str(accounts[0].get("username", ""))
 
 
 def register_secrets(values: dict[str, str], repo: str, set_secret=gh_set_secret) -> None:

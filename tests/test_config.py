@@ -33,6 +33,10 @@ def test_unknown_key_raises(tmp_path):
         load_settings(p)
 
 
+def test_ig_api_host_defaults_to_unified_login_host():
+    assert Settings().ig_api_host == "https://graph.facebook.com"
+
+
 def test_image_url_format():
     s = Settings(github_repo="me/repo")
     assert s.image_url("p1", 2) == "https://raw.githubusercontent.com/me/repo/main/publish/p1/card_02.jpg"

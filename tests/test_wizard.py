@@ -24,12 +24,14 @@ def proc(code=0, out="", err=""):
 
 
 class Http:
-    def __init__(self, ok=True):
+    def __init__(self, ok=True, accounts=None):
         self.ok = ok
+        self.accounts = accounts if accounts is not None else [{"id": "17841400000000001", "username": "health_daily"}]
 
     def get(self, url, params=None, headers=None, timeout=None):
+        self.last = (url, dict(params or {}), headers)
         if self.ok:
-            return SimpleNamespace(status_code=200, json=lambda: {"user_id": "123", "username": "health_daily"})
+            return SimpleNamespace(status_code=200, json=lambda: {"data": self.accounts})
         return SimpleNamespace(status_code=400, json=lambda: {"error": {"message": "Invalid OAuth access token"}})
 
 
@@ -91,13 +93,34 @@ def test_create_repo_existing_repo_only_sets_remote():
     assert any(c[:2] == ["git", "push"] for c in calls)
 
 
-def test_verify_instagram_returns_username():
-    assert verify_instagram("123", "TOKEN", "v27.0", http=Http()) == "health_daily"
+def test_verify_instagram_finds_account_id_and_username_from_token_alone():
+    http = Http()
+    assert verify_instagram("TOKEN", "v27.0", http=http) == ("17841400000000001", "health_daily")
+    url, params, headers = http.last
+    assert url == "https://graph.facebook.com/v27.0/me/assigned_instagram_accounts"
+    assert params == {"fields": "id,username"} and headers["Authorization"] == "Bearer TOKEN"
+
+
+def test_verify_instagram_picks_requested_username_when_several_accounts():
+    http = Http(accounts=[{"id": "1", "username": "a_channel"}, {"id": "2", "username": "body_facts.zip"}])
+    assert verify_instagram("T", "v27.0", http=http, username="@body_facts.zip") == ("2", "body_facts.zip")
+
+
+def test_verify_instagram_several_accounts_without_username_lists_them():
+    http = Http(accounts=[{"id": "1", "username": "a_channel"}, {"id": "2", "username": "b_channel"}])
+    with pytest.raises(ValueError) as ei:
+        verify_instagram("T", "v27.0", http=http)
+    assert "a_channel" in str(ei.value) and "b_channel" in str(ei.value)
+
+
+def test_verify_instagram_no_account_shows_tester_hint():
+    with pytest.raises(ValueError, match="테스터"):
+        verify_instagram("T", "v27.0", http=Http(accounts=[]))
 
 
 def test_verify_instagram_bad_token_shows_korean_error():
     with pytest.raises(ValueError) as ei:
-        verify_instagram("123", "TOKEN", "v27.0", http=Http(ok=False))
+        verify_instagram("TOKEN", "v27.0", http=Http(ok=False))
     assert "토큰" in str(ei.value) and "TOKEN" not in str(ei.value).replace("토큰", "")
 
 
@@ -165,22 +188,30 @@ def test_github_step_shows_install_hint_when_gh_missing(app_ctx):
     assert "GitHub CLI" in html and "설치" in html
 
 
-def test_instagram_step_registers_three_secrets_and_writes_no_file(app_ctx):
+def test_instagram_step_token_only_registers_two_secrets_and_writes_no_file(app_ctx):
     (app_ctx.root / "settings.yaml").write_text('github_repo: "me/cardnews"\n', encoding="utf-8")
-    r = app_ctx.client.post("/wizard/instagram", data={"ig_user_id": "123", "ig_token": "IGTOKEN_SECRET",
-                                                       "gh_pat": "github_pat_SECRET"}, follow_redirects=True)
+    r = app_ctx.client.post("/wizard/instagram", data={"ig_token": "IGTOKEN_SECRET"}, follow_redirects=True)
     assert "health_daily" in r.get_data(as_text=True)
-    assert set(app_ctx.secrets) == {"IG_USER_ID", "IG_ACCESS_TOKEN", "GH_SECRETS_PAT"}
+    assert set(app_ctx.secrets) == {"IG_USER_ID", "IG_ACCESS_TOKEN"}
+    assert app_ctx.secrets["IG_USER_ID"] == ("17841400000000001", "me/cardnews")
     assert app_ctx.secrets["IG_ACCESS_TOKEN"] == ("IGTOKEN_SECRET", "me/cardnews")
     for f in app_ctx.root.rglob("*"):
         if f.is_file():
-            data = f.read_bytes()
-            assert b"IGTOKEN_SECRET" not in data and b"github_pat_SECRET" not in data, f
+            assert b"IGTOKEN_SECRET" not in f.read_bytes(), f
     assert (app_ctx.root / "data" / "token.json").exists()
 
 
+def test_instagram_step_records_no_expiry_for_system_user_token(app_ctx):
+    from datetime import timedelta
+    from cardnews.tokens import days_left, load_token_info, needs_warning
+    (app_ctx.root / "settings.yaml").write_text('github_repo: "me/cardnews"\n', encoding="utf-8")
+    app_ctx.client.post("/wizard/instagram", data={"ig_token": "T"})
+    info = load_token_info(app_ctx.deps.settings.data_dir / "token.json")
+    assert days_left(info, NOW) > 3000 and not needs_warning(info, NOW)
+
+
 def test_instagram_step_requires_github_first(app_ctx):
-    r = app_ctx.client.post("/wizard/instagram", data={"ig_user_id": "1", "ig_token": "t", "gh_pat": "p"})
+    r = app_ctx.client.post("/wizard/instagram", data={"ig_token": "t"})
     assert r.status_code == 400 and "GitHub" in r.get_data(as_text=True)
     assert app_ctx.secrets == {}
 
@@ -231,23 +262,6 @@ def test_search_step_bad_token_shows_error_and_stores_nothing(app_ctx):
 def test_search_step_can_be_skipped(app_ctx):
     app_ctx.client.post("/wizard/search", data={"action": "skip"})
     assert "search" in app_ctx.wiz.state.completed()
-
-
-def test_instagram_step_allows_blank_pat_when_secret_already_saved(app_ctx):
-    # GitHub 토큰을 먼저 비밀 보관함에 저장해 둔 경우, 인스타 단계에서 다시 넣지 않아도 된다
-    (app_ctx.root / "settings.yaml").write_text('github_repo: "me/cardnews"\n', encoding="utf-8")
-    app_ctx.wiz.secret_exists = lambda name, repo: name == "GH_SECRETS_PAT"
-    app_ctx.client.post("/wizard/instagram", data={"ig_user_id": "123", "ig_token": "IGTOKEN", "gh_pat": ""})
-    assert set(app_ctx.secrets) == {"IG_USER_ID", "IG_ACCESS_TOKEN"}
-    assert "instagram" in app_ctx.wiz.state.completed()
-
-
-def test_instagram_step_blank_pat_without_saved_secret_is_refused(app_ctx):
-    (app_ctx.root / "settings.yaml").write_text('github_repo: "me/cardnews"\n', encoding="utf-8")
-    app_ctx.wiz.secret_exists = lambda name, repo: False
-    r = app_ctx.client.post("/wizard/instagram", data={"ig_user_id": "123", "ig_token": "IGTOKEN", "gh_pat": ""})
-    assert r.status_code == 400 and "GitHub 토큰" in r.get_data(as_text=True)
-    assert app_ctx.secrets == {}
 
 
 def test_default_secret_exists_reads_gh_secret_list():

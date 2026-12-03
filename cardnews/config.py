@@ -23,6 +23,7 @@ class Settings:
     github_repo: str = ""
     branch: str = "main"
     api_version: str = "v27.0"
+    ig_api_host: str = "https://graph.facebook.com"  # 통합 로그인(시스템 사용자 토큰). 인스타 로그인 토큰이면 https://graph.instagram.com
     data_dir: Path = Path("data")
     pool_dir: Path = Path("data/backgrounds")
     publish_dir: Path = Path("publish")

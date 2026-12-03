@@ -57,11 +57,10 @@
   {% endif %}
 
 {% elif step == 'instagram' %}
-  <p>아래 세 값은 <code>docs\SETUP-GUIDE.md</code> 1번·2번을 따라 발급받습니다. 입력한 값은 이 노트북에 저장하지 않고 GitHub 비밀 보관함으로 바로 보냅니다.</p>
+  <p>메타 앱에서 만든 <b>액세스 토큰</b> 하나만 붙여 넣으면 됩니다. 인스타 계정 ID는 토큰으로 <b>자동으로 찾아요.</b> 입력한 토큰은 이 노트북에 저장하지 않고 GitHub 비밀 보관함으로 바로 보냅니다.</p>
   <form method="post" action="/wizard/instagram">
-    <label>인스타 계정 ID (숫자)</label><input name="ig_user_id" autocomplete="off">
-    <label>인스타 액세스 토큰</label><input name="ig_token" type="password" autocomplete="off">
-    <label>GitHub 토큰 (github_pat_로 시작, 토큰 자동 갱신용 — 이미 비밀 보관함에 저장했다면 비워 두세요)</label><input name="gh_pat" type="password" autocomplete="off">
+    <label>인스타 액세스 토큰 (시스템 사용자 토큰)</label><input name="ig_token" type="password" autocomplete="off">
+    <label>올릴 계정의 인스타 아이디 (계정이 여러 개 연결된 경우에만 적어요, 예: body_facts.zip)</label><input name="ig_username" placeholder="비워 두면 자동">
     <p><button onclick="this.textContent='확인하고 저장하는 중...'">확인하고 연결</button></p>
   </form>
 

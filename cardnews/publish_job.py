@@ -145,7 +145,7 @@ def main() -> None:
     if not user or not token:
         print("IG_USER_ID / IG_ACCESS_TOKEN 시크릿이 없습니다. 연결 설정을 진행해 주세요.")
         sys.exit(1)
-    client = InstagramClient(user, token, settings.api_version)
+    client = InstagramClient(user, token, settings.api_version, base_url=settings.ig_api_host)
     now = datetime.now(ZoneInfo(settings.timezone))
     results = run(settings.publish_dir, client, now, settings.daily_cap, dry_run=dry,
                   checkpoint=None if dry else _git_checkpoint(Path(".")), tz=ZoneInfo(settings.timezone))

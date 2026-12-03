@@ -114,6 +114,26 @@ def test_rejects_caption_over_2200():
         client(Http()).publish_carousel(URLS, "가" * 2201)
 
 
+def test_assigned_accounts_lists_accounts_with_bearer_header():
+    class G(Http):
+        def get(self, url, params=None, headers=None, timeout=None):
+            self.calls.append(("GET", url, dict(params or {}), headers))
+            return SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "1", "username": "u"}]})
+    http = G()
+    c = InstagramClient("IGID", "SECRET_TOKEN", "v27.0", http=http, base_url="https://graph.facebook.com")
+    assert c.assigned_accounts() == [{"id": "1", "username": "u"}]
+    method, url, params, headers = http.calls[0]
+    assert url == "https://graph.facebook.com/v27.0/me/assigned_instagram_accounts"
+    assert params == {"fields": "id,username"} and headers["Authorization"] == "Bearer SECRET_TOKEN"
+
+
+def test_unified_host_is_used_for_publishing_calls():
+    http = Http()
+    c = InstagramClient("IGID", "T", "v27.0", http=http, sleep=lambda s: None, base_url="https://graph.facebook.com")
+    c.publish_carousel(URLS, "c")
+    assert all(call[1].startswith("https://graph.facebook.com/v27.0/") for call in http.calls)
+
+
 def test_error_carries_container_ids_created_so_far():
     with pytest.raises(PublishError) as ei:
         client(Http(fail_on="/media_publish")).publish_carousel(URLS, "c")

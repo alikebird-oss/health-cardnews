@@ -121,6 +121,12 @@ class InstagramClient:
                           data={"creation_id": ids[0]})
         return body["id"]
 
+    def assigned_accounts(self) -> list[dict]:
+        """통합 로그인 토큰에 연결된 인스타 계정 목록 [{id, username}]."""
+        body = self._call("GET", f"{self.base}/me/assigned_instagram_accounts", "verify", [],
+                          params={"fields": "id,username"})
+        return list(body.get("data") or [])
+
     def whoami(self) -> str:
         body = self._call("GET", f"{self.base}/me", "verify", [], params={"fields": "user_id,username"})
         return body.get("username", "")

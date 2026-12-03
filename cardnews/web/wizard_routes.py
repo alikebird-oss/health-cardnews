@@ -106,24 +106,19 @@ def register(app, deps, UserError) -> None:
             repo = load_settings(w.settings_path).github_repo
             if not repo:
                 raise UserError("GitHub 연결 단계를 먼저 끝내 주세요.")
-            ig_id = request.form.get("ig_user_id", "").strip()
             token = request.form.get("ig_token", "").strip()
-            pat = request.form.get("gh_pat", "").strip()
-            if not ig_id or not token:
-                raise UserError("인스타 계정 ID와 인스타 토큰을 붙여 넣어 주세요.")
-            if not pat and not w.secret_exists("GH_SECRETS_PAT", repo):
-                raise UserError("GitHub 토큰(github_pat_...)도 붙여 넣어 주세요. 이미 비밀 보관함에 저장했다면 비워 둬도 됩니다.")
-            values = {"IG_USER_ID": ig_id, "IG_ACCESS_TOKEN": token}
-            if pat:
-                values["GH_SECRETS_PAT"] = pat
+            wanted = request.form.get("ig_username", "").strip()
+            if not token:
+                raise UserError("인스타 액세스 토큰을 붙여 넣어 주세요.")
             try:
-                username = verify_instagram(ig_id, token, deps.settings.api_version, http=w.http)
-                register_secrets(values, repo, set_secret=w.set_secret)
+                ig_id, username = verify_instagram(token, deps.settings.api_version, http=w.http,
+                                                   username=wanted or None, host=deps.settings.ig_api_host)
+                register_secrets({"IG_USER_ID": ig_id, "IG_ACCESS_TOKEN": token}, repo, set_secret=w.set_secret)
             except (ValueError, RuntimeError, OSError) as e:
-                msg = str(e).replace(token, "***")
-                raise UserError(msg.replace(pat, "***") if pat else msg)
+                raise UserError(str(e).replace(token, "***"))
             now = deps.now()
-            save_token_info(deps.settings.data_dir / "token.json", TokenInfo(now, now + timedelta(days=60)))
+            # 시스템 사용자 토큰은 만료되지 않는다 → 아주 먼 만료일로 기록해 경고가 뜨지 않게 한다.
+            save_token_info(deps.settings.data_dir / "token.json", TokenInfo(now, now + timedelta(days=3650)))
             w.state.complete("instagram")
             flash(f"@{username} 계정을 연결했습니다. 토큰은 GitHub 비밀 보관함에만 저장했습니다.")
             return go(next_step(step))
