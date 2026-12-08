@@ -4,3 +4,4 @@ slots: ["07:30", "08:30", "12:00", "12:40", "19:00", "20:00"]
 accent_color: "#2E7D5B"
 engines: ["claude", "codex", "gemini"]
 github_repo: "alikebird-oss/health-cardnews"
+competitors: ["health_genius_", "health_move", "brain_insight_lab", "sci_cut", "feedscope_", "medical_newsroom", "health", "mealog__"]

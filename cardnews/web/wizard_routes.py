@@ -129,8 +129,19 @@ def register(app, deps, UserError) -> None:
             ig_id = request.form.get("search_ig_user_id", "").strip()
             token = request.form.get("fb_token", "").strip()
             own = request.form.get("own_username", "").strip().lstrip("@")
-            if not ig_id.isdigit() or not token or not own:
-                raise UserError("검색용 인스타 계정 ID(숫자), Facebook 토큰, 내 인스타 아이디를 모두 넣어 주세요.")
+            auto = False
+            if not token:
+                raise UserError("토큰을 붙여 넣어 주세요.")
+            if not ig_id:  # 시스템 사용자 토큰만 넣은 경우: 계정 ID와 아이디를 토큰으로 자동 확인
+                try:
+                    ig_id, own_found = verify_instagram(token, deps.settings.api_version, http=w.http,
+                                                        username=own or None, host=deps.settings.fb_api_host)
+                except ValueError as e:
+                    raise UserError(str(e).replace(token, "***"))
+                own = own or own_found
+                auto = True
+            if not ig_id.isdigit() or not own:
+                raise UserError("검색용 인스타 계정 ID(숫자)와 내 인스타 아이디를 확인해 주세요.")
             try:
                 found = w.discovery_check(ig_id, token, own)
             except ValueError as e:
@@ -144,7 +155,7 @@ def register(app, deps, UserError) -> None:
                 deps.settings.competitors = names
             deps.settings.search_ig_user_id = ig_id
             now = deps.now()
-            save_token_info(deps.settings.data_dir / "fb_token.json", TokenInfo(now, now + timedelta(days=60)))
+            save_token_info(deps.settings.data_dir / "fb_token.json", TokenInfo(now, now + timedelta(days=3650 if auto else 60)))
             w.state.complete("search")
             flash(f"검색 연결 완료! 내 계정 게시물 {found}개를 확인했습니다. 참고할 채널 {len(names)}개를 저장했습니다.")
             return go(next_step(step))
