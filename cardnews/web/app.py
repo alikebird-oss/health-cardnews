@@ -69,6 +69,7 @@ def create_app(deps: Deps) -> Flask:
     tz = ZoneInfo(deps.settings.timezone)
     screening = threading.Event()
     searching = threading.Event()
+    ego_running = threading.Event()
     if deps.trend_store is None:
         from ..trends import TrendStore
         deps.trend_store = TrendStore(Path(deps.settings.data_dir) / "trends.json")
@@ -190,6 +191,7 @@ def create_app(deps: Deps) -> Flask:
             threading.Thread(target=bg_search, daemon=True).start()
         extra.setdefault("search_ready", client is not None)
         extra.setdefault("searching", searching.is_set())
+        extra.setdefault("ego_running", ego_running.is_set())
         extra.setdefault("trends", deps.trend_store.ranked(deps.now()))
         extra.setdefault("last_search", last)
         extra.setdefault("trend_error", deps.trend_store.last_error())
@@ -395,6 +397,33 @@ def create_app(deps: Deps) -> Flask:
             flash("검색할 채널 아이디를 먼저 입력해 주세요.")
         else:
             flash(run_search(client))
+        return redirect(url_for("index") + "#trends")
+
+    @app.post("/trends/ego-search")
+    def trends_ego_search():
+        from ..ego_runner import EgoError, find_ego, run_collect
+        if ego_running.is_set():
+            flash("ego 브라우저 조사가 이미 진행 중입니다. 몇 분 뒤 새로고침하세요.")
+        elif not deps.settings.competitors:
+            flash("조사할 채널 아이디를 먼저 넣어 주세요.")
+        elif not find_ego():
+            flash("ego 브라우저를 찾지 못했습니다. ego 브라우저를 설치하고 한 번 실행해 주세요.")
+        else:
+            ego_running.set()
+
+            def work():
+                try:
+                    _, msg = run_collect(list(deps.settings.competitors), Path(deps.settings.data_dir),
+                                         deps.trend_store, deps.now())
+                    deps.trend_store.set_error(None if "멈췄" not in msg else msg)
+                except EgoError as e:
+                    deps.trend_store.set_error(str(e))
+                except Exception as e:  # 조사 실패가 앱을 멈추면 안 된다
+                    deps.trend_store.set_error(f"조사 중 문제가 생겼습니다: {e.__class__.__name__}")
+                finally:
+                    ego_running.clear()
+            threading.Thread(target=work, daemon=True).start()
+            flash("ego 브라우저로 조사를 시작했습니다. 채널을 천천히 훑기 때문에 5~10분 걸립니다. 끝나면 새로고침하세요.")
         return redirect(url_for("index") + "#trends")
 
     @app.post("/trends/<media_id>/create")
