@@ -33,6 +33,10 @@ class Settings:
     hashtag_search_enabled: bool = False  # Meta 앱 검수(Instagram Public Content Access) 승인 후 true
     search_ig_user_id: str = ""
     fb_api_host: str = "https://graph.facebook.com"
+    # 사진형 카드 (Codex $imagegen, 노트북에서만)
+    image_daily_limit: int = 30
+    image_timeout: int = 240
+    channel_name: str = "@body_facts.zip"
 
     def image_url(self, post_id: str, n: int) -> str:
         return (f"https://raw.githubusercontent.com/{self.github_repo}/{self.branch}"

@@ -75,6 +75,8 @@ def generate_batch(n: int, settings, store, bank, chain, pool, tracker, now: dat
         except Exception as e:  # 안전 검사가 죽으면 게시물을 버리지 않고 수동 확인으로
             post.warnings.append(f"안전 검사 오류: 수동 확인 필요 ({e})")
             failures["safety"].append(f"{topic.text}: {e}")
+        if post.is_photo_post:
+            post.photos_state = "pending"  # 사진은 승인 화면의 사진 작업자가 만든다
         try:
             res = render(post, pool, settings, settings.data_dir / "images" / post.id)
         except Exception as e:
@@ -136,6 +138,8 @@ def make_post_from_reference(insight, fmt: str, settings, store, chain, pool) ->
     except Exception as e:
         post.warnings.append(f"안전 검사 오류: 수동 확인 필요 ({e})")
     post.warnings += similarity_warnings(post, insight.source_text)
+    if post.is_photo_post:
+        post.photos_state = "pending"
     res = render(post, pool, settings, settings.data_dir / "images" / post.id)
     post.image_files = [str(f) for f in res.files]
     post.background = res.background

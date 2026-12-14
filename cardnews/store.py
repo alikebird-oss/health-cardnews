@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 
 from .models import Post, check_transition
@@ -15,6 +16,7 @@ class StoreError(Exception):
 class Store:
     def __init__(self, path: Path):
         self.path = Path(path)
+        self.lock = threading.RLock()  # 사진 작업자 스레드와 화면 요청이 동시에 쓰지 않게
 
     def _load(self) -> dict[str, dict]:
         if not self.path.exists():
@@ -32,11 +34,12 @@ class Store:
         os.replace(tmp, self.path)
 
     def add(self, post: Post) -> None:
-        posts = self._load()
-        if post.id in posts:
-            raise ValueError(f"이미 있는 게시물 id입니다: {post.id}")
-        posts[post.id] = post.to_dict()
-        self._save(posts)
+        with self.lock:
+            posts = self._load()
+            if post.id in posts:
+                raise ValueError(f"이미 있는 게시물 id입니다: {post.id}")
+            posts[post.id] = post.to_dict()
+            self._save(posts)
 
     def get(self, id: str) -> Post:
         posts = self._load()
@@ -45,17 +48,22 @@ class Store:
         return Post.from_dict(posts[id])
 
     def update(self, post: Post) -> None:
-        posts = self._load()
-        if post.id not in posts:
-            raise KeyError(post.id)
-        posts[post.id] = post.to_dict()
-        self._save(posts)
+        with self.lock:
+            posts = self._load()
+            if post.id not in posts:
+                raise KeyError(post.id)
+            posts[post.id] = post.to_dict()
+            self._save(posts)
 
     def list(self, status: str | None = None) -> list[Post]:
         return [Post.from_dict(d) for d in self._load().values()
                 if status is None or d["status"] == status]
 
     def transition(self, id: str, new_status: str) -> Post:
+        with self.lock:
+            return self._transition(id, new_status)
+
+    def _transition(self, id: str, new_status: str) -> Post:
         post = self.get(id)
         check_transition(post.status, new_status)
         if post.status == "failed" and new_status == "approved":

@@ -24,6 +24,11 @@ class InvalidTransition(Exception):
 class Card:
     heading: str
     body: str
+    key_term: str = ""      # 핵심 성분·핵심 단어 (사진형 카드의 라벨)
+    tip: str = ""           # 바로 실천할 한 줄
+    photo_prompt: str = ""  # 이 카드 사진 설명문
+    photo: str = ""         # data/photos/<id>/ 안 파일명
+    photo_source: str = ""  # "" / "codex" / "fallback"
 
 
 @dataclass
@@ -48,6 +53,14 @@ class Post:
     background: str | None = None
     reference: str | None = None  # 참고한 게시물(파일명 또는 @채널)
     format: str = "carousel"  # "carousel"(6~8장) 또는 "single"(1장)
+    cover_photo_prompt: str = ""  # 비어 있지 않으면 사진형 카드뉴스
+    cover_photo: str = ""
+    cover_photo_source: str = ""
+    photos_state: str = ""  # "" / "pending" / "running" / "done"
+
+    @property
+    def is_photo_post(self) -> bool:
+        return bool(self.cover_photo_prompt)
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -6,7 +6,7 @@ import os
 import secrets
 import threading
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta  # noqa: F401
 from pathlib import Path
 from typing import Any, Callable
@@ -42,6 +42,7 @@ class Deps:
     reference_analyzer: Callable[[Path], Any] | None = None
     discovery_factory: Callable[[], Any] | None = None
     trend_store: Any = None
+    photo_worker: Any = None  # 사진형 카드의 사진을 백그라운드로 만든다
 
 
 class UserError(Exception):
@@ -110,6 +111,13 @@ def create_app(deps: Deps) -> Flask:
         res = render(post, pool, deps.settings, deps.settings.data_dir / "images" / post.id)
         post.image_files = [str(f) for f in res.files]
         post.background = res.background
+
+    def queue_photos(post) -> None:
+        if deps.photo_worker is not None and post.is_photo_post and post.photos_state == "pending":
+            deps.photo_worker.enqueue(post.id)
+
+    def photo_progress(pid):
+        return deps.photo_worker.progress(pid) if deps.photo_worker is not None else None
 
     def withdraw(was_status: str) -> None:
         """승인됐던 게시물이 승인에서 벗어나면 클라우드 예약도 바로 취소한다."""
@@ -205,7 +213,8 @@ def create_app(deps: Deps) -> Flask:
         extra.setdefault("ref_dir", str(ref_dir()))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
-                               flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER, **extra)
+                               flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER,
+                               photo_progress=photo_progress, **extra)
 
     @app.post("/generate")
     def generate():
@@ -220,6 +229,8 @@ def create_app(deps: Deps) -> Flask:
             return redirect(url_for("index"))
         made = generate_batch(n, deps.settings, deps.store, deps.bank, chain, deps.pool, deps.tracker,
                               deps.now())
+        for p in made:
+            queue_photos(p)
         flash(f"카드뉴스 {len(made)}개를 만들었습니다." + ("" if len(made) == n else " 일부는 실패했습니다. 위 진행 상태를 확인하세요."))
         return redirect(url_for("index"))
 
@@ -237,8 +248,11 @@ def create_app(deps: Deps) -> Flask:
         was = post.status
         post.title = request.form.get("title", post.title).strip()
         post.caption = request.form.get("caption", post.caption).replace(DISCLAIMER, "").strip()
-        post.cards = [Card(request.form.get(f"heading_{i}", c.heading).strip(),
-                           request.form.get(f"body_{i}", c.body).strip()) for i, c in enumerate(post.cards)]
+        f = request.form
+        post.cards = [replace(c, heading=f.get(f"heading_{i}", c.heading).strip(),
+                              body=f.get(f"body_{i}", c.body).strip(),
+                              key_term=f.get(f"key_term_{i}", c.key_term).strip(),
+                              tip=f.get(f"tip_{i}", c.tip).strip()) for i, c in enumerate(post.cards)]
         try:
             chain = deps.chain_factory()
         except AllEnginesFailed:
@@ -252,11 +266,15 @@ def create_app(deps: Deps) -> Flask:
         if post.reference:  # 참고 게시물로 만든 글은 고친 뒤에도 원문과 다시 비교
             from ..reference import load_reference_source, similarity_warnings
             post.warnings += similarity_warnings(post, load_reference_source(deps.settings.data_dir, post.id))
-        pool = deps.pool if post.background else None
-        rerender(post, pool)
-        post.status = "draft"  # 수정하면 다시 승인받아야 한다
-        post.scheduled_at = None
-        deps.store.update(post)
+        pool = deps.pool if (post.background or post.is_photo_post) else None
+        with deps.store.lock:
+            if post.is_photo_post:  # 고치는 사이 사진 작업자가 바꾼 사진은 그대로 둔다
+                from .photo_worker import merge_photo_fields
+                merge_photo_fields(post, deps.store.get(pid))
+            rerender(post, pool)
+            post.status = "draft"  # 수정하면 다시 승인받아야 한다
+            post.scheduled_at = None
+            deps.store.update(post)
         flash("수정했습니다. 다시 확인하고 승인해 주세요.")
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
@@ -266,6 +284,8 @@ def create_app(deps: Deps) -> Flask:
         post = get_post(pid)
         if post.status != "draft":
             raise UserError("초안 상태의 게시물만 승인할 수 있습니다")
+        if post.photos_state in ("pending", "running"):
+            raise UserError("사진을 만드는 중입니다. 다 만들어진 뒤에 승인해 주세요.")
         if post.warnings and not request.form.get("confirm_warnings"):
             raise UserError("경고가 있는 게시물입니다. 내용을 확인한 뒤 '경고를 확인했습니다'에 체크하고 승인해 주세요.")
         raw = request.form.get("scheduled_at", "").strip()
@@ -308,6 +328,29 @@ def create_app(deps: Deps) -> Flask:
             raise UserError(str(e))
         flash("다시 올리도록 승인 상태로 돌렸습니다. 'GitHub로 보내기'를 눌러 주세요.")
         return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/photo/<int:n>")
+    def regenerate_photo(pid, n):
+        post = get_post(pid)
+        if not post.is_photo_post or deps.photo_worker is None:
+            raise UserError("이 게시물은 사진을 다시 만들 수 없습니다")
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이미 올라가는 중이거나 올라간 게시물은 바꿀 수 없습니다")
+        if not 1 <= n <= len(post.cards) + 1:
+            raise UserError("표지와 항목 카드만 사진을 다시 만들 수 있습니다")
+        was = post.status
+        slot = n - 1
+        if slot == 0:
+            post.cover_photo, post.cover_photo_source = "", ""
+        else:
+            post.cards[slot - 1].photo, post.cards[slot - 1].photo_source = "", ""
+        post.photos_state = "pending"
+        post.status, post.scheduled_at = "draft", None
+        deps.store.update(post)
+        deps.photo_worker.enqueue(pid, slot)
+        flash(f"{n}번 카드 사진을 다시 만들고 있습니다. 1~2분 뒤 새로고침하세요.")
+        withdraw(was)
+        return redirect(url_for("index") + f"#post-{pid}")
 
     @app.post("/post/<pid>/format")
     def change_format(pid):
@@ -382,6 +425,7 @@ def create_app(deps: Deps) -> Flask:
             post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
         except (ValueError, AllEnginesFailed) as e:
             raise UserError(str(e))
+        queue_photos(post)
         used = ref_dir() / "used"
         used.mkdir(exist_ok=True)
         path.replace(used / path.name)
@@ -445,6 +489,7 @@ def create_app(deps: Deps) -> Flask:
             post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
         except (ValueError, AllEnginesFailed) as e:
             raise UserError(str(e))
+        queue_photos(post)
         deps.trend_store.mark_used(media_id)
         flash(f"{item.source}의 인기 게시물을 참고해 새 초안을 만들었습니다: 「{post.title}」")
         return redirect(url_for("index") + f"#post-{post.id}")
@@ -548,12 +593,16 @@ def build_deps(root: Path = Path(".")) -> Deps:
             return "아직 GitHub 저장소가 연결되지 않았습니다(클라우드 예약 없음). '연결 설정'을 먼저 진행해 주세요."
         return sync_all(root, current, store)
 
+    pool = BackgroundPool(settings.pool_dir, data / "backgrounds_history.json",
+                          screener=MarkScreener(data / "background_screening.json"))
+    from .photo_worker import PhotoWorker
+    worker = PhotoWorker(store, settings, pool, lambda: datetime.now(tz).date())
+
     return Deps(
-        settings=settings, store=store, sync=do_sync,
+        settings=settings, store=store, sync=do_sync, photo_worker=worker,
         bank=TopicBank(data / "topics.json", Path(__file__).resolve().parent.parent / "seed_topics.yaml"),
         chain_factory=lambda: build_chain(settings, load_env(root / ".env")),
-        pool=BackgroundPool(settings.pool_dir, data / "backgrounds_history.json",
-                            screener=MarkScreener(data / "background_screening.json")),
+        pool=pool,
         tracker=StageTracker(data / "pipeline.json"), now=lambda: datetime.now(tz),
         env=lambda: load_env(root / ".env"),
         discovery_factory=lambda: _make_discovery(root, data, tz),
@@ -578,6 +627,7 @@ def _make_discovery(root: Path, data: Path, tz):
 def main() -> None:
     deps = build_deps()
     app = create_app(deps)
+    deps.photo_worker.start()  # 꺼지기 전 못 끝낸 사진도 이어서 만든다
     url = "http://127.0.0.1:5000"
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     print(f"카드뉴스 승인 화면: {url}  (이 창을 닫으면 프로그램이 꺼집니다)")

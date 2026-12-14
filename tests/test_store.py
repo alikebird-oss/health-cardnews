@@ -72,3 +72,18 @@ def test_retry_from_failed_increments_attempts(tmp_path):
     st = Store(tmp_path / "posts.json")
     st.add(make_post(status="failed"))
     assert st.transition("p1", "approved").attempts == 1
+
+
+def test_old_post_dict_loads_with_new_defaults():
+    d = {"id": "x", "topic": "t", "category": "c", "cards": [{"heading": "h", "body": "b"}]}
+    p = Post.from_dict(d)
+    assert p.cards[0].tip == "" and p.cards[0].photo_source == ""
+    assert p.photos_state == "" and p.is_photo_post is False
+
+
+def test_photo_fields_round_trip():
+    p = Post(id="x", topic="t", category="c", cover_photo_prompt="채소",
+             cards=[Card("브로콜리", "근거", key_term="설포라판", tip="잘게 썰기", photo_prompt="브로콜리")])
+    q = Post.from_dict(p.to_dict())
+    assert q.cards[0].key_term == "설포라판" and q.cards[0].tip == "잘게 썰기"
+    assert q.is_photo_post is True and "is_photo_post" not in p.to_dict()

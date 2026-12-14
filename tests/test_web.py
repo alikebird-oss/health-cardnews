@@ -426,3 +426,80 @@ def test_trend_settings_save_updates_lists(ctx, tmp_path, monkeypatch):
     s = load_settings(sp)
     assert s.competitors == ["health_kr", "daily.health"] and s.hashtags == ["건강정보", "건강상식"]
     assert deps.settings.competitors == ["health_kr", "daily.health"]
+
+
+class FakeWorker:
+    def __init__(self):
+        self.queued = []
+
+    def enqueue(self, pid, slot=None):
+        self.queued.append((pid, slot))
+
+    def progress(self, pid):
+        return (1, 4) if pid == "busy" else None
+
+
+def add_photo_post(deps, pid="p1", status="draft", state="done"):
+    p = Post(id=pid, topic="채소", category="음식·영양제", title="채소 3가지", status=status,
+             cover_photo_prompt="채소 모음", cover_photo="slot_00.png", cover_photo_source="codex",
+             photos_state=state, caption="캡션", hashtags=["#a"] * 5,
+             cards=[Card(f"채소{i}", "근거입니다", key_term="성분", tip="팁", photo_prompt=f"채소{i}",
+                         photo=f"slot_{i + 1:02d}.png", photo_source="codex") for i in range(3)])
+    from cardnews.renderer import render
+    res = render(p, None, deps.settings, deps.settings.data_dir / "images" / pid)
+    p.image_files = [str(f) for f in res.files]
+    deps.store.add(p)
+    return p
+
+
+def test_approve_blocked_while_photos_pending(ctx):
+    deps, c = ctx
+    add_photo_post(deps, state="running")
+    r = c.post("/post/p1/approve", data={"scheduled_at": "2026-12-01T12:00"})
+    assert r.status_code == 400 and "사진을 만드는 중" in r.get_data(as_text=True)
+    assert deps.store.get("p1").status == "draft"
+
+
+def test_edit_preserves_photo_fields(ctx):
+    deps, c = ctx
+    add_photo_post(deps)
+    form = {"title": "채소 3가지", "caption": "캡션", "tip_0": "새 팁", "key_term_0": "새 성분"}
+    for i in range(3):
+        form[f"heading_{i}"], form[f"body_{i}"] = f"채소{i}", "근거입니다"
+    c.post("/post/p1/edit", data=form)
+    p = deps.store.get("p1")
+    assert p.cards[0].photo == "slot_01.png" and p.cards[0].photo_prompt == "채소0"
+    assert p.cards[0].tip == "새 팁" and p.cards[0].key_term == "새 성분"
+    assert p.cover_photo == "slot_00.png"
+
+
+def test_regenerate_route_resets_slot_and_enqueues(ctx):
+    deps, c = ctx
+    deps.photo_worker = FakeWorker()
+    add_photo_post(deps, status="approved")
+    p = deps.store.get("p1")
+    p.scheduled_at = "2026-12-01T12:00:00+09:00"
+    deps.store.update(p)
+    c.post("/post/p1/photo/2")
+    p = deps.store.get("p1")
+    assert p.photos_state == "pending" and p.status == "draft" and p.cards[0].photo == ""
+    assert deps.photo_worker.queued == [("p1", 1)]
+
+
+def test_regenerate_rejects_closing_card(ctx):
+    deps, c = ctx
+    deps.photo_worker = FakeWorker()
+    add_photo_post(deps)
+    r = c.post("/post/p1/photo/5")
+    assert r.status_code == 400 and deps.photo_worker.queued == []
+
+
+def test_index_shows_photo_progress_and_regen_buttons(ctx):
+    deps, c = ctx
+    deps.photo_worker = FakeWorker()
+    add_photo_post(deps, pid="busy", state="running")
+    p = add_photo_post(deps, pid="p2")
+    p.cards[1].photo_source = "fallback"
+    deps.store.update(p)
+    html = c.get("/").get_data(as_text=True)
+    assert "사진 만드는 중 (1/4)" in html and "다시 만들기" in html and "대체 사진" in html

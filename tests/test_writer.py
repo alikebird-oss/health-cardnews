@@ -112,10 +112,47 @@ def test_prompt_forbids_emoji_in_card_text():
     assert "이모지" in chain.calls[0][0]
 
 
-def test_body_cards_are_3_to_4_so_posts_have_5_to_6_slides():
-    # 사용자 결정(2026-12-02): 카드뉴스는 표지 + 본문 3~4장 + 마무리 = 5~6장
-    validate_post_dict(good(n_cards=3))
-    validate_post_dict(good(n_cards=4))
-    for n in (2, 5):
+def test_body_cards_are_3_to_5():
+    # 사용자 결정(2026-12-02) 3~4장 → 사진 카드 설계 승인(2026-12-14)으로 3~5장
+    for n in (3, 4, 5):
+        validate_post_dict(good(n_cards=n))
+    for n in (2, 6):
         with pytest.raises(WriterError, match="카드"):
             validate_post_dict(good(n_cards=n))
+
+
+def photo_cards(n=3, **over):
+    cards = [{"heading": f"채소 {i}", "body": "연구에서 관련이 있었어요.", "key_term": "설포라판",
+              "tip": "잘게 썰어 먹기", "photo_prompt": "브로콜리 사진"} for i in range(n)]
+    for c in cards:
+        c.update(over)
+    return cards
+
+
+def test_validate_accepts_five_cards_with_photo_fields():
+    validate_post_dict(good(cards=photo_cards(5), cover_photo_prompt="채소 모음 사진"))
+
+
+def test_validate_allows_missing_new_fields():
+    validate_post_dict(good(n_cards=3))
+
+
+def test_validate_rejects_long_tip():
+    with pytest.raises(WriterError, match="1번 카드 tip"):
+        validate_post_dict(good(cards=photo_cards(3, tip="가" * 41)))
+
+
+def test_generate_post_maps_photo_fields():
+    d = good(cards=photo_cards(3, tip=" 잘게 썰기 ", key_term=" 설포라판 "), cover_photo_prompt=" 채소 사진 ")
+    post = generate_post(SeqChain(json.dumps(d, ensure_ascii=False)), TOPIC, index=0)
+    assert post.cover_photo_prompt == "채소 사진"
+    c = post.cards[0]
+    assert (c.tip, c.key_term, c.photo_prompt) == ("잘게 썰기", "설포라판", "브로콜리 사진")
+    assert post.photos_state == ""
+
+
+def test_prompt_asks_for_photo_prompts_and_number_title():
+    chain = SeqChain(json.dumps(good(), ensure_ascii=False))
+    generate_post(chain, TOPIC, index=0)
+    p = chain.calls[0][0]
+    assert "photo_prompt" in p and "cover_photo_prompt" in p and "숫자" in p

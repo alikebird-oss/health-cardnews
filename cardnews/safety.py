@@ -34,7 +34,8 @@ AI_PROMPT = """다음은 한국어 건강 정보 인스타그램 카드뉴스야
 
 def _texts(post: Post) -> list[str]:
     caption = post.caption.replace(DISCLAIMER, "")
-    return [post.title, caption, *[f"{c.heading} {c.body}" for c in post.cards]]
+    return [post.title, caption, post.cover_photo_prompt,
+            *[f"{c.heading} {c.body} {c.key_term} {c.tip} {c.photo_prompt}" for c in post.cards]]
 
 
 def check_post(post: Post) -> list[str]:

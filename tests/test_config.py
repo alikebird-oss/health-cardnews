@@ -40,3 +40,11 @@ def test_ig_api_host_defaults_to_unified_login_host():
 def test_image_url_format():
     s = Settings(github_repo="me/repo")
     assert s.image_url("p1", 2) == "https://raw.githubusercontent.com/me/repo/main/publish/p1/card_02.jpg"
+
+
+def test_photo_defaults(tmp_path):
+    p = tmp_path / "s.yaml"
+    p.write_text("", encoding="utf-8")
+    s = load_settings(p)
+    assert s.image_daily_limit == 30 and s.image_timeout == 240
+    assert s.channel_name == "@body_facts.zip"

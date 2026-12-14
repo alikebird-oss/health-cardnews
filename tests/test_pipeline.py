@@ -130,3 +130,21 @@ def test_unexpected_exception_in_writer_fails_only_that_post(env, monkeypatch):
     posts = run(env, 3)
     assert len(posts) == 2
     assert env["tracker"].get()["write"]["state"] == "failed"
+
+
+class PhotoChain(Chain):
+    def generate(self, prompt, start=0):
+        if '"issues"' in prompt:
+            return '{"issues": []}', "fake"
+        d = json.loads(post_json("채소 4가지"))
+        d["cover_photo_prompt"] = "채소 모음"
+        for c in d["cards"]:
+            c.update(tip="팁", photo_prompt="채소")
+        return json.dumps(d, ensure_ascii=False), "fake"
+
+
+def test_photo_posts_saved_pending_and_rendered_now(env):
+    made = run(env, 1, chain=PhotoChain())
+    p = env["store"].get(made[0].id)
+    assert p.is_photo_post and p.photos_state == "pending"
+    assert len(p.image_files) == 6  # 사진 전에도 미리보기 카드가 있다

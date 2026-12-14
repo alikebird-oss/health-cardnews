@@ -280,7 +280,14 @@ def render_single(post, pool, settings, out_dir: Path) -> RenderResult:
                         used_fallback=used_fallback)
 
 
+def render_photo_post(post, pool, settings, out_dir: Path) -> RenderResult:
+    from .photo_renderer import render_photo_post as impl  # 순환 import 방지
+    return impl(post, pool, settings, out_dir)
+
+
 def render(post, pool, settings, out_dir: Path) -> RenderResult:
     if getattr(post, "format", "carousel") == "single":
         return render_single(post, pool, settings, out_dir)
+    if getattr(post, "is_photo_post", False):
+        return render_photo_post(post, pool, settings, out_dir)
     return render_post(post, pool, settings, out_dir)
