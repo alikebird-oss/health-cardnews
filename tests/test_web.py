@@ -511,3 +511,23 @@ def test_index_shows_cover_progress_and_regen(ctx):
     html = c.get("/").get_data(as_text=True)
     assert "표지 사진 만드는 중" in html and "대체 사진" in html
     assert html.count("다시 만들기") == 2 and 'name="point_0"' in html
+
+
+def test_index_shows_title_options_as_buttons(ctx):
+    deps, c = ctx
+    p = add_photo_post(deps)
+    p.title_options = ["다른 제목 하나", "다른 제목 둘"]
+    deps.store.update(p)
+    html = c.get("/").get_data(as_text=True)
+    assert "다른 제목 하나" in html and 'name="title" value="다른 제목 둘"' in html
+
+
+def test_pick_title_option_swaps_and_rerenders(ctx):
+    deps, c = ctx
+    p = add_photo_post(deps)
+    p.title_options = ["다른 제목 하나", "다른 제목 둘"]
+    deps.store.update(p)
+    c.post("/post/p1/edit", data={"title": "다른 제목 하나"})
+    p = deps.store.get("p1")
+    assert p.title == "다른 제목 하나" and p.title_options == ["채소 3가지", "다른 제목 둘"]
+    assert p.points[0] == "**브로콜리** 먹기" and p.caption.startswith("캡션")

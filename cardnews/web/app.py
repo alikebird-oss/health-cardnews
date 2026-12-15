@@ -246,7 +246,10 @@ def create_app(deps: Deps) -> Flask:
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
         was = post.status
-        post.title = request.form.get("title", post.title).strip()
+        new_title = request.form.get("title", post.title).strip()
+        if new_title != post.title and new_title in post.title_options:  # 후보 제목을 고르면 서로 맞바꾼다
+            post.title_options = [post.title if t == new_title else t for t in post.title_options]
+        post.title = new_title
         post.caption = request.form.get("caption", post.caption).replace(DISCLAIMER, "").strip()
         f = request.form
         if post.is_photo_post and any(k.startswith("point_") for k in f):

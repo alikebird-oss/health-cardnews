@@ -103,6 +103,8 @@
     <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ p.title or p.topic }}</b></div>
     <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
+  {% if editable and p.title_options %}<div class="muted" style="margin:4px 0">다른 제목 후보:
+    {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" style="padding:2px 8px;font-size:13px">{{ t }}</button></form> {% endfor %}</div>{% endif %}
   {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
   {% if p.is_photo_post %}

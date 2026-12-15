@@ -180,3 +180,28 @@ def test_prompt_asks_for_points_cover_photo_and_number_title():
     p = chain.calls[0][0]
     assert "points" in p and "cover_photo_prompt" in p and "숫자" in p and "**" in p
     assert "key_term" not in p and '"photo_prompt"' not in p
+
+
+TITLES = ["집에서 잰 혈압, 사실 틀렸을 수 있어요", "혈압 재기 전 5분이 숫자를 바꿔요", "아침 혈압이 높게 나오는 진짜 이유"]
+
+
+def test_validate_title_candidates():
+    validate_post_dict(new(title=TITLES[0], title_candidates=TITLES))
+    validate_post_dict(new())  # 후보가 없어도 통과
+    for bad in (["가" * 31, "나", "다"], "문자열", [1, 2, 3], TITLES + ["넷째"]):
+        with pytest.raises(WriterError, match="title_candidates"):
+            validate_post_dict(new(title_candidates=bad))
+
+
+def test_generate_post_keeps_other_candidates_as_options():
+    d = new(title=TITLES[1], title_candidates=[f" {t} " for t in TITLES])
+    post = generate_post(SeqChain(json.dumps(d, ensure_ascii=False)), TOPIC, index=0)
+    assert post.title == TITLES[1] and post.title_options == [TITLES[0], TITLES[2]]
+
+
+def test_prompt_has_scroll_stopping_title_rules():
+    chain = SeqChain(json.dumps(new(), ensure_ascii=False))
+    generate_post(chain, TOPIC, index=0)
+    p = chain.calls[0][0]
+    assert "title_candidates" in p and "스크롤" in p and "다음 장" in p
+    assert "충격" in p  # 낚시성 표현 금지 예시
