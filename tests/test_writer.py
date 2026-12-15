@@ -205,6 +205,7 @@ def test_prompt_has_scroll_stopping_title_rules():
     p = chain.calls[0][0]
     assert "title_candidates" in p and "스크롤" in p and "다음 장" in p
     assert "충격" in p  # 낚시성 표현 금지 예시
+    assert "한 번에 이해" in p and "달라요" in p  # 궁금증은 남겨도 뜻은 분명하게
 
 
 def test_title_highlight_marks_do_not_count_toward_length():
