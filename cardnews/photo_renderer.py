@@ -37,14 +37,20 @@ def post_points(post) -> list[str]:
     return [f"**{c.heading}** {c.body}" for c in post.cards]
 
 
-def balance_lines(text: str, font, max_w: int, n: int) -> list[str]:
+def balance_lines(text: str, font, max_w: int, n: int, nobreak=frozenset()) -> list[str]:
     """띄어쓰기 단위로 n줄에 나눈다. 줄 길이를 비슷하게 맞추고, 쉼표·물음표 뒤에서 끊는 것을 우선한다.
 
-    모든 줄이 max_w 안에 드는 나눔이 없으면 원래 글 한 줄을 돌려준다(호출하는 쪽이 대신 처리).
+    nobreak: 끊지 않을 자리(k = k번째 낱말 앞). 노란 강조처럼 한 줄에 둘 말에 쓴다. 다른 나눔이
+    없을 때만 거기서 끊는다. 모든 줄이 max_w 안에 드는 나눔이 없으면 원래 글 한 줄을 돌려준다.
     """
+    return _balance(text, font, max_w, n, nobreak)[0]
+
+
+def _balance(text: str, font, max_w: int, n: int, nobreak=frozenset()) -> tuple[list[str], float]:
+    """balance_lines의 속: (줄들, 비용). 비용은 max_w를 1로 본 값이고 작을수록 좋다."""
     words = text.split()
     if n <= 1 or len(words) <= 1:
-        return [text]
+        return [text], 0.0
     best, best_cost = None, None
     for cuts in combinations(range(1, len(words)), min(n, len(words)) - 1):
         bounds = (0, *cuts, len(words))
@@ -54,9 +60,45 @@ def balance_lines(text: str, font, max_w: int, n: int) -> list[str]:
             continue
         cost = max(widths) - min(widths)
         cost -= sum(0.25 * max_w for x in lines[:-1] if x[-1] in ",?!.·")  # 문장부호 뒤 끊기 우대
+        cost += sum(2 * max_w for c in cuts if c in nobreak)  # 강조한 말 가운데서 끊기는 피한다
         if best_cost is None or cost < best_cost:
             best, best_cost = lines, cost
-    return best or [text]
+    return (best, best_cost / max_w) if best else ([text], float("inf"))
+
+
+def _mark_gaps(plain: str, marks: set[int]) -> set[int]:
+    """강조한 말 안쪽의 띄어쓰기 자리(k = k번째 낱말 앞). plain은 띄어쓰기가 한 칸씩이다."""
+    spaces = [i for i, ch in enumerate(plain) if ch == " "]
+    return {k for k, i in enumerate(spaces, start=1) if i in marks}
+
+
+def _cut_points(lines: list[str]) -> set[int]:
+    """줄을 나눈 자리(k = k번째 낱말 앞)."""
+    out, k = set(), 0
+    for line in lines[:-1]:
+        k += len(line.split())
+        out.add(k)
+    return out
+
+
+def cover_title_lines(plain: str, marks: set[int], font_path: str, max_w: int, max_h: int):
+    """표지 제목 줄 나누기: (줄들, 글꼴). 노란 강조는 한 줄에 두되, 그러려면 글자를 조금(16pt까지) 줄인다."""
+    lines, f = fit_text(plain, font_path, max_w, max_h, 96, 60)
+    gaps = _mark_gaps(plain, marks)
+    if gaps and len(lines) > 1:
+        best = None
+        for size in range(f.size, max(f.size - 16, 60) - 1, -4):
+            font = _font(font_path, size)
+            b, cost = _balance(plain, font, max_w, len(lines), nobreak=gaps)
+            cost += (f.size - size) * 0.02  # 글자를 줄일수록 조금씩 손해
+            if len(b) == len(lines) and not (_cut_points(b) & gaps) and (best is None or cost < best[0]):
+                best = (cost, b, font)
+        if best:
+            return best[1], best[2]
+    balanced = balance_lines(plain, f, max_w, len(lines), nobreak=gaps)
+    if len(balanced) == len(lines):  # 균형 나눔이 들어갈 때만 바꾼다
+        lines = balanced
+    return lines, f
 
 
 def _title_marks(title: str) -> tuple[str, set[int]]:
@@ -113,10 +155,7 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     bold, regular = settings.font_bold, settings.font_regular
     max_w = W - 2 * PAD
     plain, marks = _title_marks(post.title or post.topic)
-    lines, f = fit_text(plain, bold, max_w, int(H * 0.30), 96, 60)
-    balanced = balance_lines(plain, f, max_w, len(lines))
-    if len(balanced) == len(lines):  # 균형 나눔이 들어갈 때만 바꾼다
-        lines = balanced
+    lines, f = cover_title_lines(plain, marks, bold, max_w, int(H * 0.30))
     step = int(f.size * LINE)
     y = H - PAD - len(lines) * step
     cf = _font(bold, 32)

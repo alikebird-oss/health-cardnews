@@ -160,3 +160,23 @@ def test_marked_title_renders_and_single_card_strips_marks(tmp_path):
     post.title = "낮잠 **30분** 넘기면 생기는 일"
     assert len(render_photo_post(post, None, with_photo(tmp_path, post), tmp_path / "out").files) == 2
     assert renderer.single_card_lines(post)[0] == "낮잠 30분 넘기면 생기는 일"
+
+
+def test_cover_title_keeps_highlight_on_one_line():
+    from cardnews.photo_renderer import _mark_gaps, _title_marks, balance_lines
+    from cardnews.renderer import _font
+    f = _font(Settings().font_bold, 96)
+    plain, marks = _title_marks("자연분만이 기본? 요즘 출산 **10건 중 7건**은 수술이에요")
+    gaps = _mark_gaps(plain, marks)
+    assert gaps == {5, 6}  # '10건|중', '중|7건' 사이
+    from cardnews.photo_renderer import cover_title_lines
+    lines, font = cover_title_lines(plain, marks, Settings().font_bold, 952, 405)
+    assert len(lines) == 3 and any("10건 중 7건" in x for x in lines)
+    assert lines[0] == "자연분만이 기본?"  # 물음표 뒤에서 끊기도 지킨다
+    assert all(font.getlength(x) <= 952 for x in lines) and font.size >= 80
+    # 강조가 없으면 글자를 줄이지 않는다
+    from cardnews.renderer import fit_text
+    _, font2 = cover_title_lines(plain, set(), Settings().font_bold, 952, 405)
+    assert font2.size == fit_text(plain, Settings().font_bold, 952, 405, 96, 60)[1].size
+    # 강조를 안 끊고는 못 나누면 그래도 나눈다(글이 넘치는 것보다 낫다)
+    assert balance_lines("가나다라 마바사아", f, 952, 2, nobreak={1}) == ["가나다라", "마바사아"]
