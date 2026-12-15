@@ -133,3 +133,15 @@ def test_text_card_has_no_white_panel(tmp_path):
     with Image.open(res.files[1]) as im:
         r, g, b = im.convert("RGB").getpixel((540, 1000))  # 글 없는 빈 자리
     assert (r + g + b) / 3 < 140
+
+
+def test_cover_title_breaks_after_comma_and_balances():
+    from cardnews.photo_renderer import balance_lines
+    from cardnews.renderer import _font
+    f = _font(Settings().font_bold, 96)
+    assert balance_lines("출근길 2층 계단, 별 효과 없을까요?", f, 952, 2) == ["출근길 2층 계단,", "별 효과 없을까요?"]
+    lines = balance_lines("밥은 잘 드시는데 왜 다리 힘은 빠질까요", f, 952, 2)
+    assert len(lines) == 2 and abs(len(lines[0]) - len(lines[1])) <= 3
+    assert balance_lines("짧은 제목", f, 952, 1) == ["짧은 제목"]
+    for line in balance_lines("우리 몸 세포, 7년마다 전부 바뀔까요?", f, 952, 2):
+        assert f.getlength(line) <= 952

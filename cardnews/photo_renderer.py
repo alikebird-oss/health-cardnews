@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import combinations
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -34,6 +35,28 @@ def post_points(post) -> list[str]:
     if post.points:
         return list(post.points)
     return [f"**{c.heading}** {c.body}" for c in post.cards]
+
+
+def balance_lines(text: str, font, max_w: int, n: int) -> list[str]:
+    """띄어쓰기 단위로 n줄에 나눈다. 줄 길이를 비슷하게 맞추고, 쉼표·물음표 뒤에서 끊는 것을 우선한다.
+
+    모든 줄이 max_w 안에 드는 나눔이 없으면 원래 글 한 줄을 돌려준다(호출하는 쪽이 대신 처리).
+    """
+    words = text.split()
+    if n <= 1 or len(words) <= 1:
+        return [text]
+    best, best_cost = None, None
+    for cuts in combinations(range(1, len(words)), min(n, len(words)) - 1):
+        bounds = (0, *cuts, len(words))
+        lines = [" ".join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
+        widths = [font.getlength(x) for x in lines]
+        if max(widths) > max_w:
+            continue
+        cost = max(widths) - min(widths)
+        cost -= sum(0.25 * max_w for x in lines[:-1] if x[-1] in ",?!.·")  # 문장부호 뒤 끊기 우대
+        if best_cost is None or cost < best_cost:
+            best, best_cost = lines, cost
+    return best or [text]
 
 
 def _split_digits(text: str) -> list[tuple[str, bool]]:
@@ -75,6 +98,9 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     bold, regular = settings.font_bold, settings.font_regular
     max_w = W - 2 * PAD
     lines, f = fit_text(post.title or post.topic, bold, max_w, int(H * 0.30), 96, 60)
+    balanced = balance_lines(post.title or post.topic, f, max_w, len(lines))
+    if len(balanced) == len(lines):  # 균형 나눔이 들어갈 때만 바꾼다
+        lines = balanced
     step = int(f.size * LINE)
     y = H - PAD - len(lines) * step
     cf = _font(bold, 32)
