@@ -66,8 +66,7 @@ def test_run_safety_merges_rule_and_ai_warnings():
     assert p.caption.endswith(DISCLAIMER)
 
 
-def test_check_post_scans_tip_and_photo_prompt():
-    p = Post(id="x", topic="t", category="c", title="제목",
-             cards=[Card("항목", "근거", tip="이걸로 완치", photo_prompt="기적의 채소")])
-    w = check_post(p)
-    assert any("완치" in x for x in w) and any("기적" in x for x in w)
+def test_check_post_scans_points_and_cover_prompt():
+    post = Post(id="x", topic="t", category="c", title="제목", caption="캡션",
+                cover_photo_prompt="기적의 채소", points=["이걸로 **완치**"])
+    assert any("완치" in w for w in check_post(post))

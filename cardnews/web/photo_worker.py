@@ -1,6 +1,6 @@
-"""사진 작업자: 사진형 게시물의 사진을 백그라운드에서 한 장씩 만들고 카드를 다시 그린다.
+"""사진 작업자: 사진형 게시물의 표지 사진을 백그라운드에서 만들고 카드를 다시 그린다.
 
-스레드는 하나뿐이다(사진 생성은 한 번에 하나). 매 장마다 저장소에서 게시물을 다시 읽어
+스레드는 하나뿐이다(사진 생성은 한 번에 하나). 사진을 만든 뒤 저장소에서 게시물을 다시 읽어
 사진 필드만 바꾸므로, 그사이 사용자가 고친 글은 덮어쓰지 않는다.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import threading
 import traceback
 from pathlib import Path
 
-from ..imagegen import PhotoUsage, find_codex, make_slot_photo, photo_warnings
+from ..imagegen import PhotoUsage, find_codex, make_cover_photo, photo_warnings
 from ..models import Post
 from ..renderer import render
 
@@ -23,16 +23,6 @@ def merge_photo_fields(dst: Post, src: Post) -> None:
     """src의 사진 관련 필드만 dst로 복사한다(글은 그대로)."""
     dst.cover_photo, dst.cover_photo_source = src.cover_photo, src.cover_photo_source
     dst.photos_state = src.photos_state
-    for d, s in zip(dst.cards, src.cards):
-        d.photo, d.photo_source = s.photo, s.photo_source
-
-
-def _copy_slot(dst: Post, src: Post, slot: int) -> None:
-    if slot == 0:
-        dst.cover_photo, dst.cover_photo_source = src.cover_photo, src.cover_photo_source
-    elif slot <= len(dst.cards) and slot <= len(src.cards):
-        d, s = dst.cards[slot - 1], src.cards[slot - 1]
-        d.photo, d.photo_source = s.photo, s.photo_source
 
 
 class PhotoWorker:
@@ -44,13 +34,13 @@ class PhotoWorker:
         self._progress: dict[str, tuple[int, int]] = {}
         self._thread: threading.Thread | None = None
 
-    def enqueue(self, post_id: str, slot: int | None = None) -> None:
-        self.queue.put((post_id, slot))
+    def enqueue(self, post_id: str) -> None:
+        self.queue.put(post_id)
 
     def resume_pending(self) -> None:
         for p in self.store.list():
             if p.photos_state in ("pending", "running") and p.status in WORKABLE:
-                self.enqueue(p.id, None)
+                self.enqueue(p.id)
 
     def progress(self, post_id: str) -> tuple[int, int] | None:
         return self._progress.get(post_id)
@@ -64,9 +54,9 @@ class PhotoWorker:
 
     def _loop(self) -> None:
         while True:
-            post_id, slot = self.queue.get()
+            post_id = self.queue.get()
             try:
-                self.process(post_id, slot)
+                self.process(post_id)
             except Exception:  # 한 게시물이 실패해도 작업자는 계속 돈다
                 traceback.print_exc()
                 self._progress.pop(post_id, None)
@@ -77,38 +67,23 @@ class PhotoWorker:
         except KeyError:
             return None
 
-    def process(self, post_id: str, slot: int | None) -> None:
+    def process(self, post_id: str) -> None:
         with self.store.lock:
             post = self._get(post_id)
             if post is None or post.status not in WORKABLE or not post.is_photo_post:
                 return
             post.photos_state = "running"
             self.store.update(post)
-        slots = [slot] if slot is not None else list(range(len(post.cards) + 1))
-        exe = self.exe_fn()
-        limit_hit = False
-        self._progress[post_id] = (0, len(slots))
+        self._progress[post_id] = (0, 1)
         try:
-            for k, s in enumerate(slots):
-                current = self._get(post_id)
-                if current is None or current.status not in WORKABLE:
-                    return
-                if s > len(current.cards):
-                    continue
-                work = Post.from_dict(current.to_dict())
-                limit_hit |= make_slot_photo(work, s, self.settings, self.pool, self.usage, self.today_fn(),
-                                             exe, runner=self.runner)
-                with self.store.lock:
-                    latest = self._get(post_id)
-                    if latest is None or latest.status not in WORKABLE:
-                        return
-                    _copy_slot(latest, work, s)
-                    self.store.update(latest)
-                self._progress[post_id] = (k + 1, len(slots))
+            work = Post.from_dict(post.to_dict())
+            limit_hit = make_cover_photo(work, self.settings, self.pool, self.usage, self.today_fn(),
+                                         self.exe_fn(), runner=self.runner)
             with self.store.lock:
                 latest = self._get(post_id)
                 if latest is None or latest.status not in WORKABLE:
                     return
+                latest.cover_photo, latest.cover_photo_source = work.cover_photo, work.cover_photo_source
                 res = render(latest, self.pool, self.settings,
                              Path(self.settings.data_dir) / "images" / latest.id)
                 latest.image_files = [str(f) for f in res.files]

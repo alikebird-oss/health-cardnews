@@ -5,7 +5,7 @@ import json
 import re
 
 from .engines import AllEnginesFailed, EngineError
-from .models import Post
+from .models import Post, strip_bold
 
 DISCLAIMER = "※ 일반적인 건강 정보이며 의학적 진단·치료를 대신하지 않습니다. 증상이 있다면 전문가와 상담하세요."
 MANUAL_REVIEW = "AI 점검 실패: 수동 확인 필요"
@@ -35,7 +35,8 @@ AI_PROMPT = """다음은 한국어 건강 정보 인스타그램 카드뉴스야
 def _texts(post: Post) -> list[str]:
     caption = post.caption.replace(DISCLAIMER, "")
     return [post.title, caption, post.cover_photo_prompt,
-            *[f"{c.heading} {c.body} {c.key_term} {c.tip} {c.photo_prompt}" for c in post.cards]]
+            *[strip_bold(p) for p in post.points],
+            *[f"{c.heading} {c.body}" for c in post.cards]]
 
 
 def check_post(post: Post) -> list[str]:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from .models import strip_bold
 from .safety import DISCLAIMER
 
 LINE = 1.45
@@ -232,7 +233,8 @@ SINGLE_POINTS = 3
 
 
 def single_card_lines(post) -> list[str]:
-    return [post.title or post.topic, *[f"· {c.heading}" for c in post.cards[:SINGLE_POINTS]], DISCLAIMER]
+    heads = [strip_bold(p) for p in post.points] or [c.heading for c in post.cards]
+    return [post.title or post.topic, *[f"· {h}" for h in heads[:SINGLE_POINTS]], DISCLAIMER]
 
 
 def _prepare(out_dir: Path, pool, settings):

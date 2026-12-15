@@ -6,13 +6,13 @@ import re
 import uuid
 from datetime import datetime
 
-from .models import Card, Post
+from .models import Card, Post, strip_bold
 from .topics import Topic
 
 STYLES = ["질문형", "체크리스트형", "숫자로 보는 형", "흔한 오해 바로잡기형"]
 MIN_CARDS, MAX_CARDS = 3, 5
 MAX_HEADING, MAX_BODY, MAX_TITLE, MAX_CAPTION = 20, 90, 30, 2000
-MAX_KEY_TERM, MAX_TIP, MAX_PHOTO_PROMPT = 12, 40, 200
+MIN_POINTS, MAX_POINTS, MAX_POINT, MAX_PHOTO_PROMPT = 3, 6, 40, 200
 
 PROMPT = """너는 한국어 인스타그램 건강 정보 카드뉴스 작가야.
 주제: {topic}
@@ -21,18 +21,17 @@ PROMPT = """너는 한국어 인스타그램 건강 정보 카드뉴스 작가�
 
 규칙:
 - 사실에 근거한 일반 건강 정보만. "완치", "예방 보장", "치료 효과", "약 끊어도" 같은 단정·과장 표현 금지.
-- 쉬운 한국어, 존댓말. 본문 카드 {min_cards}~{max_cards}장.
-- title, heading, body에는 이모지(✅💡 등)를 쓰지 마. 카드 글꼴에 없어 네모로 찍힌다. caption에는 써도 된다.
-- 각 카드 heading은 {max_heading}자 이하, body는 {max_body}자 이하.
-- title은 {max_title}자 이하로 호기심을 끄는 제목. title에는 '채소 3가지'처럼 숫자를 넣어. 숫자는 카드 수와 맞춰.
-- 각 카드: heading은 항목 이름, body는 근거 1~2문장(수치가 있으면 넣기), key_term은 핵심 성분이나 핵심 단어({max_key}자 이하, 없으면 빈 문자열), tip은 바로 실천할 한 줄({max_tip}자 이하).
-- photo_prompt와 cover_photo_prompt는 그 카드에 어울리는 사진 설명(한국어 한두 문장). 음식·사물 위주로, 글자·로고·사람 얼굴은 넣지 마.
+- 쉬운 한국어, 존댓말.
+- title과 points에는 이모지(✅💡 등)를 쓰지 마. 카드 글꼴에 없어 네모로 찍힌다. caption에는 써도 된다.
+- title은 {max_title}자 이하로 호기심을 끄는 제목. title에는 '채소 3가지'처럼 숫자를 넣어.
+- points는 캡션 내용을 {min_points}~{max_points}개 짧은 문장(각 {max_point}자 이하)으로 정리해. 문장마다 핵심어 하나를 **이렇게** 별표 두 개로 감싸.
+- cover_photo_prompt는 표지에 쓸 사진 설명(한국어 한두 문장). 음식·사물 위주로, 글자·로고·사람 얼굴은 넣지 마.
 - caption은 3~6문장 요약 + 저장/공유를 권하는 한 문장. 2000자 이하.
 - hashtags는 5~15개, 모두 #으로 시작.
 - sources에는 확인할 수 있는 공신력 있는 출처 후보(기관·학회·논문명)를 1~3개.
 
 아래 JSON 객체 하나만 출력해. 다른 말은 쓰지 마.
-{{"title": "...", "cover_photo_prompt": "...", "cards": [{{"heading": "...", "body": "...", "key_term": "...", "tip": "...", "photo_prompt": "..."}}], "caption": "...", "hashtags": ["#..."], "sources": ["..."]}}
+{{"title": "...", "cover_photo_prompt": "...", "points": ["짧은 문장에 **핵심어** 표시", "..."], "caption": "...", "hashtags": ["#..."], "sources": ["..."]}}
 """
 
 
@@ -48,7 +47,7 @@ def parse_post_json(text: str) -> dict:
             obj, _ = decoder.raw_decode(text[m.start():])
         except json.JSONDecodeError:
             continue
-        if isinstance(obj, dict) and "cards" in obj:
+        if isinstance(obj, dict) and ("points" in obj or "cards" in obj):
             return obj
     raise WriterError("응답에서 카드뉴스 JSON을 찾지 못했습니다")
 
@@ -57,21 +56,10 @@ def validate_post_dict(d: dict) -> None:
     title = d.get("title")
     if not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE:
         raise WriterError(f"title은 1~{MAX_TITLE}자여야 합니다")
-    cards = d.get("cards")
-    if not isinstance(cards, list) or not MIN_CARDS <= len(cards) <= MAX_CARDS:
-        raise WriterError(f"본문 카드는 {MIN_CARDS}~{MAX_CARDS}장이어야 합니다 (현재 {len(cards) if isinstance(cards, list) else 0}장)")
-    for i, c in enumerate(cards, 1):
-        if not isinstance(c, dict):
-            raise WriterError(f"{i}번 카드가 heading/body 형식이 아닙니다")
-        h, b = c.get("heading", ""), c.get("body", "")
-        if not isinstance(h, str) or not h.strip() or len(h) > MAX_HEADING:
-            raise WriterError(f"{i}번 카드 heading은 1~{MAX_HEADING}자여야 합니다")
-        if not isinstance(b, str) or not b.strip() or len(b) > MAX_BODY:
-            raise WriterError(f"{i}번 카드 body는 1~{MAX_BODY}자여야 합니다")
-        for key, limit in (("key_term", MAX_KEY_TERM), ("tip", MAX_TIP), ("photo_prompt", MAX_PHOTO_PROMPT)):
-            v = c.get(key, "")
-            if not isinstance(v, str) or len(v.strip()) > limit:
-                raise WriterError(f"{i}번 카드 {key}는 {limit}자 이하 글자여야 합니다")
+    if "points" in d:
+        _validate_points(d.get("points"))
+    else:
+        _validate_cards(d.get("cards"))  # 옛 형식(사진형 아님)
     cover = d.get("cover_photo_prompt", "")
     if not isinstance(cover, str) or len(cover.strip()) > MAX_PHOTO_PROMPT:
         raise WriterError(f"cover_photo_prompt는 {MAX_PHOTO_PROMPT}자 이하 글자여야 합니다")
@@ -86,6 +74,28 @@ def validate_post_dict(d: dict) -> None:
         raise WriterError("sources는 목록이어야 합니다")
 
 
+def _validate_points(points) -> None:
+    if not isinstance(points, list) or not MIN_POINTS <= len(points) <= MAX_POINTS:
+        n = len(points) if isinstance(points, list) else 0
+        raise WriterError(f"points는 {MIN_POINTS}~{MAX_POINTS}개 문장이어야 합니다 (현재 {n}개)")
+    for i, p in enumerate(points, 1):
+        if not isinstance(p, str) or not strip_bold(p).strip() or len(strip_bold(p).strip()) > MAX_POINT:
+            raise WriterError(f"{i}번 문장은 1~{MAX_POINT}자 글자여야 합니다")
+
+
+def _validate_cards(cards) -> None:
+    if not isinstance(cards, list) or not MIN_CARDS <= len(cards) <= MAX_CARDS:
+        raise WriterError(f"본문 카드는 {MIN_CARDS}~{MAX_CARDS}장이어야 합니다 (현재 {len(cards) if isinstance(cards, list) else 0}장)")
+    for i, c in enumerate(cards, 1):
+        if not isinstance(c, dict):
+            raise WriterError(f"{i}번 카드가 heading/body 형식이 아닙니다")
+        h, b = c.get("heading", ""), c.get("body", "")
+        if not isinstance(h, str) or not h.strip() or len(h) > MAX_HEADING:
+            raise WriterError(f"{i}번 카드 heading은 1~{MAX_HEADING}자여야 합니다")
+        if not isinstance(b, str) or not b.strip() or len(b) > MAX_BODY:
+            raise WriterError(f"{i}번 카드 body는 1~{MAX_BODY}자여야 합니다")
+
+
 def _new_id() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
 
@@ -93,9 +103,8 @@ def _new_id() -> str:
 def generate_post(chain, topic: Topic, index: int, extra: str = "") -> Post:
     style = STYLES[index % len(STYLES)]
     prompt = PROMPT.format(topic=topic.text, category=topic.category, style=style,
-                           min_cards=MIN_CARDS, max_cards=MAX_CARDS, max_heading=MAX_HEADING,
-                           max_body=MAX_BODY, max_title=MAX_TITLE,
-                           max_key=MAX_KEY_TERM, max_tip=MAX_TIP) + (f"\n{extra}\n" if extra else "")
+                           max_title=MAX_TITLE, min_points=MIN_POINTS, max_points=MAX_POINTS,
+                           max_point=MAX_POINT) + (f"\n{extra}\n" if extra else "")
     last_error = None
     for attempt in range(2):
         p = prompt if attempt == 0 else (
@@ -110,9 +119,9 @@ def generate_post(chain, topic: Topic, index: int, extra: str = "") -> Post:
         return Post(
             id=_new_id(), topic=topic.text, category=topic.category, status="draft",
             title=d["title"].strip(),
-            cards=[Card(c["heading"].strip(), c["body"].strip(), key_term=c.get("key_term", "").strip(),
-                        tip=c.get("tip", "").strip(), photo_prompt=c.get("photo_prompt", "").strip())
-                   for c in d["cards"]],
+            cards=[Card(c["heading"].strip(), c["body"].strip()) for c in d.get("cards", [])]
+            if "points" not in d else [],
+            points=[p.strip() for p in d.get("points", [])],
             cover_photo_prompt=d.get("cover_photo_prompt", "").strip(),
             caption=d["caption"].strip(), hashtags=[t.strip() for t in d["hashtags"]],
             sources=[str(s).strip() for s in d["sources"] if str(s).strip()], engine=engine,

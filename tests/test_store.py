@@ -77,13 +77,19 @@ def test_retry_from_failed_increments_attempts(tmp_path):
 def test_old_post_dict_loads_with_new_defaults():
     d = {"id": "x", "topic": "t", "category": "c", "cards": [{"heading": "h", "body": "b"}]}
     p = Post.from_dict(d)
-    assert p.cards[0].tip == "" and p.cards[0].photo_source == ""
     assert p.photos_state == "" and p.is_photo_post is False
 
 
 def test_photo_fields_round_trip():
-    p = Post(id="x", topic="t", category="c", cover_photo_prompt="채소",
-             cards=[Card("브로콜리", "근거", key_term="설포라판", tip="잘게 썰기", photo_prompt="브로콜리")])
+    p = Post(id="x", topic="t", category="c", cover_photo_prompt="채소", points=["**브로콜리** 먹기"])
     q = Post.from_dict(p.to_dict())
-    assert q.cards[0].key_term == "설포라판" and q.cards[0].tip == "잘게 썰기"
+    assert q.points == ["**브로콜리** 먹기"]
     assert q.is_photo_post is True and "is_photo_post" not in p.to_dict()
+
+
+def test_from_dict_drops_old_photo_card_fields():
+    # 1차안으로 저장된 게시물(카드에 key_term·photo 등)도 열려야 한다
+    d = Post(id="x", topic="t", category="c", cards=[Card("항목", "근거")]).to_dict()
+    d["cards"][0].update(key_term="설포라판", tip="팁", photo_prompt="p", photo="slot_01.png", photo_source="codex")
+    q = Post.from_dict(d)
+    assert (q.cards[0].heading, q.cards[0].body) == ("항목", "근거") and q.points == []

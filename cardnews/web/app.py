@@ -249,10 +249,15 @@ def create_app(deps: Deps) -> Flask:
         post.title = request.form.get("title", post.title).strip()
         post.caption = request.form.get("caption", post.caption).replace(DISCLAIMER, "").strip()
         f = request.form
+        if post.is_photo_post and any(k.startswith("point_") for k in f):
+            from ..writer import MAX_POINTS, MIN_POINTS
+            points = [f.get(f"point_{i}", "").strip() for i in range(MAX_POINTS)]
+            points = [x for x in points if x]
+            if not MIN_POINTS <= len(points) <= MAX_POINTS:
+                raise UserError(f"문장은 {MIN_POINTS}~{MAX_POINTS}개여야 합니다 (현재 {len(points)}개)")
+            post.points = points
         post.cards = [replace(c, heading=f.get(f"heading_{i}", c.heading).strip(),
-                              body=f.get(f"body_{i}", c.body).strip(),
-                              key_term=f.get(f"key_term_{i}", c.key_term).strip(),
-                              tip=f.get(f"tip_{i}", c.tip).strip()) for i, c in enumerate(post.cards)]
+                              body=f.get(f"body_{i}", c.body).strip()) for i, c in enumerate(post.cards)]
         try:
             chain = deps.chain_factory()
         except AllEnginesFailed:
@@ -336,19 +341,15 @@ def create_app(deps: Deps) -> Flask:
             raise UserError("이 게시물은 사진을 다시 만들 수 없습니다")
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이미 올라가는 중이거나 올라간 게시물은 바꿀 수 없습니다")
-        if not 1 <= n <= len(post.cards) + 1:
-            raise UserError("표지와 항목 카드만 사진을 다시 만들 수 있습니다")
+        if n != 1:
+            raise UserError("표지 사진만 다시 만들 수 있습니다")
         was = post.status
-        slot = n - 1
-        if slot == 0:
-            post.cover_photo, post.cover_photo_source = "", ""
-        else:
-            post.cards[slot - 1].photo, post.cards[slot - 1].photo_source = "", ""
+        post.cover_photo, post.cover_photo_source = "", ""
         post.photos_state = "pending"
         post.status, post.scheduled_at = "draft", None
         deps.store.update(post)
-        deps.photo_worker.enqueue(pid, slot)
-        flash(f"{n}번 카드 사진을 다시 만들고 있습니다. 1~2분 뒤 새로고침하세요.")
+        deps.photo_worker.enqueue(pid)
+        flash("표지 사진을 다시 만들고 있습니다. 1분쯤 뒤 새로고침하세요.")
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 

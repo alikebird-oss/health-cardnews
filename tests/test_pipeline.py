@@ -138,8 +138,8 @@ class PhotoChain(Chain):
             return '{"issues": []}', "fake"
         d = json.loads(post_json("채소 4가지"))
         d["cover_photo_prompt"] = "채소 모음"
-        for c in d["cards"]:
-            c.update(tip="팁", photo_prompt="채소")
+        d["points"] = ["**브로콜리** 먹기", "**마늘** 먹기", "**양배추** 먹기", "**당근** 먹기"]
+        del d["cards"]
         return json.dumps(d, ensure_ascii=False), "fake"
 
 
@@ -147,4 +147,4 @@ def test_photo_posts_saved_pending_and_rendered_now(env):
     made = run(env, 1, chain=PhotoChain())
     p = env["store"].get(made[0].id)
     assert p.is_photo_post and p.photos_state == "pending"
-    assert len(p.image_files) == 6  # 사진 전에도 미리보기 카드가 있다
+    assert len(p.image_files) == 2 and p.cards == []  # 사진 전에도 미리보기 카드가 있다

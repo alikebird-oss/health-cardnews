@@ -4,9 +4,9 @@ from pathlib import Path
 
 from cardnews.backgrounds import BackgroundPool
 from cardnews.config import Settings
-from cardnews.imagegen import (PhotoUsage, find_codex, generate_photo, make_slot_photo, photo_dir,
+from cardnews.imagegen import (PhotoUsage, find_codex, generate_photo, make_cover_photo, photo_dir,
                                photo_warnings)
-from cardnews.models import Card, Post
+from cardnews.models import Post
 from tests.helpers import make_image
 
 TODAY = date(2026, 12, 14)
@@ -42,8 +42,7 @@ def pool(tmp_path):
 
 
 def post():
-    return Post(id="p1", topic="t", category="c", cover_photo_prompt="채소 모음",
-                cards=[Card("브로콜리", "근거", photo_prompt="브로콜리"), Card("마늘", "근거", photo_prompt="마늘")])
+    return Post(id="p1", topic="t", category="c", cover_photo_prompt="채소 모음", points=["가", "나", "다"])
 
 
 def test_generate_photo_success(tmp_path):
@@ -71,39 +70,38 @@ def test_usage_resets_next_day(tmp_path):
     assert PhotoUsage(tmp_path / "u.json", limit=2).take(date(2026, 12, 15)) is True
 
 
-def test_make_slot_photo_retries_once_then_fallback(tmp_path):
-    s, p, r = settings(tmp_path), post(), FakeRunner("none")
-    hit = make_slot_photo(p, 1, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 30), TODAY, "codex", runner=r)
-    assert len(r.calls) == 2 and hit is False
-    c = p.cards[0]
-    assert c.photo_source == "fallback" and (photo_dir(s, "p1") / c.photo).exists()
-
-
-def test_make_slot_photo_limit_hit_uses_fallback_without_codex(tmp_path):
-    s, p, r = settings(tmp_path, limit=0), post(), FakeRunner("ok")
-    hit = make_slot_photo(p, 1, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 0), TODAY, "codex", runner=r)
-    assert r.calls == [] and hit is True and p.cards[0].photo_source == "fallback"
-
-
-def test_make_slot_photo_cover_slot_zero(tmp_path):
+def test_make_cover_photo_success(tmp_path):
     s, p = settings(tmp_path), post()
-    make_slot_photo(p, 0, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 30), TODAY, "codex", runner=FakeRunner())
-    assert p.cover_photo == "slot_00.png" and p.cover_photo_source == "codex"
+    hit = make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 30), TODAY, "codex", runner=FakeRunner())
+    assert hit is False and p.cover_photo == "slot_00.png" and p.cover_photo_source == "codex"
     assert (photo_dir(s, "p1") / "slot_00.png").exists()
 
 
-def test_make_slot_photo_without_codex_or_pool(tmp_path):
+def test_make_cover_photo_retries_once_then_fallback(tmp_path):
+    s, p, r = settings(tmp_path), post(), FakeRunner("none")
+    hit = make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 30), TODAY, "codex", runner=r)
+    assert len(r.calls) == 2 and hit is False
+    assert p.cover_photo_source == "fallback" and (photo_dir(s, "p1") / p.cover_photo).exists()
+
+
+def test_make_cover_photo_limit_hit_without_codex(tmp_path):
+    s, p, r = settings(tmp_path, limit=0), post(), FakeRunner("ok")
+    hit = make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 0), TODAY, "codex", runner=r)
+    assert r.calls == [] and hit is True and p.cover_photo_source == "fallback"
+
+
+def test_make_cover_photo_without_codex_or_pool(tmp_path):
     s, p = settings(tmp_path), post()
-    make_slot_photo(p, 2, s, None, PhotoUsage(tmp_path / "u.json", 30), TODAY, None)
-    assert p.cards[1].photo == "" and p.cards[1].photo_source == "fallback"
+    make_cover_photo(p, s, None, PhotoUsage(tmp_path / "u.json", 30), TODAY, None)
+    assert p.cover_photo == "" and p.cover_photo_source == "fallback"
 
 
-def test_photo_warnings(tmp_path):
+def test_photo_warnings_cover():
     p = post()
-    p.cover_photo_source, p.cards[0].photo_source, p.cards[1].photo_source = "codex", "fallback", "fallback"
+    p.cover_photo_source = "fallback"
     w = photo_warnings(p, limit_hit=True, limit=30)
-    assert any("사진 2장" in x for x in w) and any("30장" in x for x in w)
-    p.cards[0].photo_source = p.cards[1].photo_source = "codex"
+    assert "표지 사진을 만들지 못해 대체 사진을 썼습니다" in w and any("30장" in x for x in w)
+    p.cover_photo_source = "codex"
     assert photo_warnings(p, limit_hit=False, limit=30) == []
 
 

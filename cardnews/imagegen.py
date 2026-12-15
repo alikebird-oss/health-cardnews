@@ -77,51 +77,40 @@ class PhotoUsage:
         return True
 
 
-def _set_slot(post, slot: int, name: str, source: str) -> None:
-    if slot == 0:
-        post.cover_photo, post.cover_photo_source = name, source
-    else:
-        card = post.cards[slot - 1]
-        card.photo, card.photo_source = name, source
-
-
-def _prompt_of(post, slot: int) -> str:
-    return post.cover_photo_prompt if slot == 0 else post.cards[slot - 1].photo_prompt
-
-
-def make_slot_photo(post, slot: int, settings, pool, usage: PhotoUsage, today: date, exe: str | None,
-                    runner=subprocess.run) -> bool:
-    """slot 0 = 표지, slot k = post.cards[k-1]. 사진 칸 필드를 채운다. 하루 한도에 걸렸으면 True."""
+def make_cover_photo(post, settings, pool, usage: PhotoUsage, today: date, exe: str | None,
+                     runner=subprocess.run) -> bool:
+    """표지 사진(cover_photo, cover_photo_source)을 채운다. 하루 한도에 걸렸으면 True."""
     folder = photo_dir(settings, post.id)
     folder.mkdir(parents=True, exist_ok=True)
-    prompt = _prompt_of(post, slot).strip()
+    prompt = post.cover_photo_prompt.strip()
     limit_hit = False
     if prompt and exe:
         if usage.take(today):
-            out = folder / f"slot_{slot:02d}.png"
+            out = folder / "slot_00.png"
             for _ in range(ATTEMPTS):
                 if generate_photo(prompt, out, exe, settings.image_timeout, runner=runner):
-                    _set_slot(post, slot, out.name, "codex")
+                    post.cover_photo, post.cover_photo_source = out.name, "codex"
                     return False
         else:
             limit_hit = True
     picked = pool.pick() if pool is not None else None
     if picked is not None:
-        name = f"slot_{slot:02d}{picked.suffix.lower()}"
+        name = f"slot_00{picked.suffix.lower()}"
         shutil.copyfile(picked, folder / name)
         pool.mark_used(picked.name)
-        _set_slot(post, slot, name, "fallback")
+        post.cover_photo, post.cover_photo_source = name, "fallback"
     else:
-        _set_slot(post, slot, "", "fallback")
+        post.cover_photo, post.cover_photo_source = "", "fallback"
     return limit_hit
 
 
+COVER_FALLBACK = "표지 사진을 만들지 못해 대체 사진을 썼습니다"
+
+
 def photo_warnings(post, limit_hit: bool, limit: int) -> list[str]:
-    sources = [post.cover_photo_source] + [c.photo_source for c in post.cards]
-    fallback = sum(1 for s in sources if s == "fallback")
     out = []
-    if fallback:
-        out.append(f"사진 {fallback}장을 만들지 못해 대체 사진을 썼습니다")
+    if post.cover_photo_source == "fallback":
+        out.append(COVER_FALLBACK)
     if limit_hit:
-        out.append(f"오늘 사진 한도({limit}장)에 도달해 남은 카드는 대체 사진입니다")
+        out.append(f"오늘 사진 한도({limit}장)에 도달해 표지는 대체 사진입니다")
     return out

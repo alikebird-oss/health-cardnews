@@ -20,15 +20,15 @@ class InvalidTransition(Exception):
     pass
 
 
+def strip_bold(text: str) -> str:
+    """'**핵심어**' 표시를 없앤 글."""
+    return text.replace("**", "")
+
+
 @dataclass
 class Card:
     heading: str
     body: str
-    key_term: str = ""      # 핵심 성분·핵심 단어 (사진형 카드의 라벨)
-    tip: str = ""           # 바로 실천할 한 줄
-    photo_prompt: str = ""  # 이 카드 사진 설명문
-    photo: str = ""         # data/photos/<id>/ 안 파일명
-    photo_source: str = ""  # "" / "codex" / "fallback"
 
 
 @dataclass
@@ -57,6 +57,7 @@ class Post:
     cover_photo: str = ""
     cover_photo_source: str = ""
     photos_state: str = ""  # "" / "pending" / "running" / "done"
+    points: list[str] = field(default_factory=list)  # 사진형 글 카드 문장(**핵심어** 표시)
 
     @property
     def is_photo_post(self) -> bool:
@@ -68,7 +69,8 @@ class Post:
     @classmethod
     def from_dict(cls, d: dict) -> "Post":
         d = dict(d)
-        d["cards"] = [Card(**c) for c in d.get("cards", [])]
+        # 1차안 사진 카드 필드(key_term·photo 등)는 버린다
+        d["cards"] = [Card(c.get("heading", ""), c.get("body", "")) for c in d.get("cards", [])]
         return cls(**d)
 
 

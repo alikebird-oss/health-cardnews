@@ -112,8 +112,8 @@ def test_prompt_forbids_emoji_in_card_text():
     assert "이모지" in chain.calls[0][0]
 
 
-def test_body_cards_are_3_to_5():
-    # 사용자 결정(2026-12-02) 3~4장 → 사진 카드 설계 승인(2026-12-14)으로 3~5장
+def test_old_card_format_still_valid_3_to_5():
+    # 옛 형식(cards)은 그대로 통과 — 사진형 아님
     for n in (3, 4, 5):
         validate_post_dict(good(n_cards=n))
     for n in (2, 6):
@@ -121,38 +121,62 @@ def test_body_cards_are_3_to_5():
             validate_post_dict(good(n_cards=n))
 
 
-def photo_cards(n=3, **over):
-    cards = [{"heading": f"채소 {i}", "body": "연구에서 관련이 있었어요.", "key_term": "설포라판",
-              "tip": "잘게 썰어 먹기", "photo_prompt": "브로콜리 사진"} for i in range(n)]
-    for c in cards:
-        c.update(over)
-    return cards
+POINTS = ["낮잠은 **20분** 이내가 좋아요", "**오후 3시** 전에 자요", "깨면 **햇빛**을 보세요"]
 
 
-def test_validate_accepts_five_cards_with_photo_fields():
-    validate_post_dict(good(cards=photo_cards(5), cover_photo_prompt="채소 모음 사진"))
+def new(points=POINTS, **over):
+    d = good(points=list(points), cover_photo_prompt="창가 소파와 시계 사진")
+    del d["cards"]
+    d.update(over)
+    return d
 
 
-def test_validate_allows_missing_new_fields():
-    validate_post_dict(good(n_cards=3))
+def test_validate_points_3_to_6():
+    for n in (3, 6):
+        validate_post_dict(new([f"문장 **{i}**" for i in range(n)]))
+    for n in (2, 7):
+        with pytest.raises(WriterError, match="points"):
+            validate_post_dict(new([f"문장 {i}" for i in range(n)]))
 
 
-def test_validate_rejects_long_tip():
-    with pytest.raises(WriterError, match="1번 카드 tip"):
-        validate_post_dict(good(cards=photo_cards(3, tip="가" * 41)))
+def test_validate_rejects_long_point():
+    validate_post_dict(new(["가" * 40 + "**", "나", "다"]))  # 굵게 표시는 길이에 안 셈
+    with pytest.raises(WriterError, match="1번 문장"):
+        validate_post_dict(new(["가" * 41, "나", "다"]))
 
 
-def test_generate_post_maps_photo_fields():
-    d = good(cards=photo_cards(3, tip=" 잘게 썰기 ", key_term=" 설포라판 "), cover_photo_prompt=" 채소 사진 ")
+def test_validate_rejects_non_string_point():
+    with pytest.raises(WriterError):
+        validate_post_dict(new(["가", 3, "다"]))
+
+
+def test_validate_needs_points_or_cards():
+    d = new()
+    del d["points"]
+    with pytest.raises(WriterError):
+        validate_post_dict(d)
+
+
+def test_parse_accepts_points_json():
+    assert parse_post_json(json.dumps(new(), ensure_ascii=False))["points"] == POINTS
+
+
+def test_generate_post_maps_points_and_cover_prompt():
+    d = new([" 낮잠은 **20분** ", "둘", "셋"], cover_photo_prompt=" 소파 사진 ")
     post = generate_post(SeqChain(json.dumps(d, ensure_ascii=False)), TOPIC, index=0)
-    assert post.cover_photo_prompt == "채소 사진"
-    c = post.cards[0]
-    assert (c.tip, c.key_term, c.photo_prompt) == ("잘게 썰기", "설포라판", "브로콜리 사진")
-    assert post.photos_state == ""
+    assert post.points == ["낮잠은 **20분**", "둘", "셋"]
+    assert post.cards == [] and post.cover_photo_prompt == "소파 사진"
+    assert post.is_photo_post and post.photos_state == ""
 
 
-def test_prompt_asks_for_photo_prompts_and_number_title():
-    chain = SeqChain(json.dumps(good(), ensure_ascii=False))
+def test_strip_bold():
+    from cardnews.models import strip_bold
+    assert strip_bold("낮잠은 **20분** 이내") == "낮잠은 20분 이내"
+
+
+def test_prompt_asks_for_points_cover_photo_and_number_title():
+    chain = SeqChain(json.dumps(new(), ensure_ascii=False))
     generate_post(chain, TOPIC, index=0)
     p = chain.calls[0][0]
-    assert "photo_prompt" in p and "cover_photo_prompt" in p and "숫자" in p
+    assert "points" in p and "cover_photo_prompt" in p and "숫자" in p and "**" in p
+    assert "key_term" not in p and '"photo_prompt"' not in p
