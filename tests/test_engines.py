@@ -109,12 +109,19 @@ def test_chain_all_fail_lists_each_engine_error():
 
 def test_build_chain_skips_missing_cli_and_missing_gemini_key():
     which = lambda name: "C:/bin/claude.exe" if name == "claude" else None
-    chain = build_chain(Settings(), env={}, which=which)
+    three = Settings(engines=["claude", "codex", "gemini"])
+    chain = build_chain(three, env={}, which=which)
     assert [e.name for e in chain.engines] == ["claude"]
-    chain2 = build_chain(Settings(), env={"GEMINI_API_KEY": "k"}, which=which)
+    chain2 = build_chain(three, env={"GEMINI_API_KEY": "k"}, which=which)
     assert [e.name for e in chain2.engines] == ["claude", "gemini"]
 
 
 def test_build_chain_with_nothing_available_raises():
     with pytest.raises(AllEnginesFailed):
         build_chain(Settings(), env={}, which=lambda n: None)
+
+
+def test_default_writes_with_claude_only_even_if_codex_installed():
+    which = lambda name: f"C:/bin/{name}.exe"
+    chain = build_chain(Settings(), env={"GEMINI_API_KEY": "k"}, which=which)
+    assert [e.name for e in chain.engines] == ["claude"]

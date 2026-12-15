@@ -17,7 +17,7 @@ class Settings:
     accent_color: str = "#2E7D5B"
     font_regular: str = "C:/Windows/Fonts/malgun.ttf"
     font_bold: str = "C:/Windows/Fonts/malgunbd.ttf"
-    engines: list[str] = field(default_factory=lambda: ["claude", "codex", "gemini"])
+    engines: list[str] = field(default_factory=lambda: ["claude"])  # 글은 Claude만(Codex는 사진만)
     gemini_model: str = "gemini-3.5-flash-lite"
     card_size: tuple[int, int] = (1080, 1350)
     github_repo: str = ""

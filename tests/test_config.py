@@ -12,7 +12,7 @@ def test_defaults(tmp_path):
     assert s.timezone == "Asia/Seoul"
     assert s.daily_cap == 8
     assert s.slots == ["07:30", "08:30", "12:00", "12:40", "19:00", "20:00"]
-    assert s.engines == ["claude", "codex", "gemini"]
+    assert s.engines == ["claude"]  # 사용자 결정(2026-12-15): 글은 Claude만, Codex는 사진만
     assert s.card_size == (1080, 1350)
     assert s.branch == "main"
     assert s.data_dir == Path("data")
