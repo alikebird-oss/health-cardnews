@@ -4,12 +4,15 @@ from cardnews import renderer
 from cardnews.config import Settings
 from cardnews.imagegen import photo_dir
 from cardnews.models import Card, Post
-from cardnews.photo_renderer import (TRUNCATED, _split_digits, footer_lines, post_points, render_photo_post,
+from cardnews.photo_renderer import (BODY, MIN_BODY, TRUNCATED, _split_digits, footer_lines, post_points, render_photo_post,
                                      split_points)
 from cardnews.safety import DISCLAIMER
 from tests.helpers import make_image
 
 SHORT = ["낮잠은 **20분** 이내가 좋아요", "**오후 3시** 전에 자요", "깨면 **햇빛**을 보세요"]
+PHONE = ["화면의 **블루라이트**가 멜라토닌 분비를 늦출 수 있어요", "자극적인 영상은 **뇌 각성**을 높여 잠들기 어렵게 해요",
+         "한 번 보기 시작하면 **수면 시간**이 줄어들기 쉬워요", "밤중 알림은 **얕은 잠**과 잦은 깸으로 이어질 수 있어요",
+         "잠들기 30~60분 전 **화면 끄기**를 권해요", "폰은 침대에서 먼 곳에 두고 **충전**해 보세요"]
 LONG = [f"{i}번째 문장은 **핵심어**를 담아 사십 자 가까이 길게 써 봅니다 정말로요" for i in range(6)]
 
 
@@ -46,8 +49,8 @@ def test_long_points_make_three_cards(tmp_path):
 
 def test_too_long_truncates_and_warns(tmp_path):
     s = Settings()
-    groups, cut = split_points(LONG * 4, s)
-    assert len(groups) == 2 and cut is True
+    groups, cut, size = split_points(LONG * 4, s)
+    assert len(groups) == 2 and cut is True and size == BODY
     post = photo_post(LONG * 4)
     res = render_photo_post(post, None, with_photo(tmp_path, post), tmp_path / "out")
     render_photo_post(post, None, Settings(data_dir=tmp_path / "data"), tmp_path / "out")
@@ -55,9 +58,9 @@ def test_too_long_truncates_and_warns(tmp_path):
 
 
 def test_split_keeps_order_and_short_fits_one():
-    groups, cut = split_points(SHORT, Settings())
-    assert groups == [SHORT] and cut is False
-    groups, _ = split_points(LONG, Settings())
+    groups, cut, size = split_points(SHORT, Settings())
+    assert groups == [SHORT] and cut is False and size == BODY
+    groups, _, _ = split_points(LONG, Settings())
     assert [p for g in groups for p in g] == LONG
 
 
@@ -109,3 +112,24 @@ def test_single_card_uses_points_without_bold_marks():
 def test_title_number_split():
     assert _split_digits("채소 3가지") == [("채소 ", False), ("3", True), ("가지", False)]
     assert _split_digits("숫자 없음") == [("숫자 없음", False)]
+
+
+def test_slight_overflow_shrinks_text_into_one_card(tmp_path):
+    groups, cut, size = split_points(PHONE, Settings())
+    assert groups == [PHONE] and cut is False and MIN_BODY <= size < BODY
+    post = photo_post(PHONE)
+    assert len(render_photo_post(post, None, with_photo(tmp_path, post), tmp_path / "out").files) == 2
+
+
+def test_big_overflow_keeps_full_size_and_splits():
+    groups, _, size = split_points(LONG * 2, Settings())
+    assert len(groups) == 2 and size == BODY
+
+
+def test_text_card_has_no_white_panel(tmp_path):
+    # 사용자 요청(2026-12-15): 흰 패널 없이 흐린 사진 위에 바로 글씨
+    post = photo_post()
+    res = render_photo_post(post, None, with_photo(tmp_path, post), tmp_path / "out")
+    with Image.open(res.files[1]) as im:
+        r, g, b = im.convert("RGB").getpixel((540, 1000))  # 글 없는 빈 자리
+    assert (r + g + b) / 3 < 140

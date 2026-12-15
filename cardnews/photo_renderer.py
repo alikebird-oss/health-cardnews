@@ -1,4 +1,4 @@
-"""사진형 카드 렌더러: 표지(사진 + 아래 제목) + 흐린 표지 사진 위 글 카드 1~2장."""
+"""사진형 카드 렌더러: 표지(사진 + 아래 제목) + 흐리고 어둡게 한 표지 사진 위에 흰 글씨를 바로 올린 글 카드 1~2장."""
 from __future__ import annotations
 
 import re
@@ -7,20 +7,19 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 from .imagegen import photo_dir
-from .renderer import RenderResult, _font, _hex, _load_background, _save, drawable, fit_text, wrap_text
+from .renderer import RenderResult, _font, _load_background, _save, drawable, fit_text, wrap_text
 from .safety import DISCLAIMER
 
 SOLID = (58, 58, 58)
-TEXT = (34, 34, 34)
-SUB = (96, 96, 96)
 YELLOW = (242, 201, 76)
 WHITE = (255, 255, 255)
 PAD = 64
 LINE = 1.45
-BLUR, SHADE, PANEL_ALPHA, PANEL_RADIUS = 24, 140, 235, 36
-PANEL_TOP = 140   # 쪽번호 아래
-INNER = 56        # 패널 안쪽 여백
+BLUR, SHADE = 24, 175  # 흰 패널 없이 글씨를 올리므로 더 어둡게
+PANEL_TOP = 140   # 글 영역 위쪽(쪽번호 아래)
+INNER = 56        # 글 영역 안쪽 여백
 BODY, FOOT, DISC = 44, 26, 22
+MIN_BODY = 40  # 조금 넘칠 때 한 장에 담으려고 줄일 수 있는 가장 작은 글자
 POINT_GAP = 34
 FOOTER = "도움이 되셨다면 저장하고 공유해 주세요 · 팔로우하고 건강 소식 받아보세요"
 TRUNCATED = "글이 길어 일부가 잘렸습니다"
@@ -78,7 +77,7 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     lines, f = fit_text(post.title or post.topic, bold, max_w, int(H * 0.30), 96, 60)
     step = int(f.size * LINE)
     y = H - PAD - len(lines) * step
-    cf = _font(regular, 32)
+    cf = _font(bold, 32)
     d.ellipse((PAD, y - 62, PAD + 16, y - 46), fill=YELLOW)
     d.text((PAD + 28, y - 74), drawable(settings.channel_name, cf), font=cf, fill=WHITE)
     for line in lines:
@@ -123,8 +122,8 @@ def _rich_wrap(text: str, regular, bold, max_w: int) -> list[list[tuple[str, boo
     return lines or [[("", False)]]
 
 
-def _fonts(settings):
-    return _font(settings.font_regular, BODY), _font(settings.font_bold, BODY)
+def _fonts(settings, size=BODY):
+    return _font(settings.font_regular, size), _font(settings.font_bold, size)
 
 
 def _inner(settings) -> tuple[int, int]:
@@ -132,9 +131,9 @@ def _inner(settings) -> tuple[int, int]:
     return W - 2 * PAD - 2 * INNER, (H - PAD) - PANEL_TOP - 2 * INNER
 
 
-def _point_h(text, settings) -> int:
-    r, b = _fonts(settings)
-    return len(_rich_wrap(drawable(text, b), r, b, _inner(settings)[0] - 36)) * int(BODY * LINE)
+def _point_h(text, settings, size=BODY) -> int:
+    r, b = _fonts(settings, size)
+    return len(_rich_wrap(drawable(text, b), r, b, _inner(settings)[0] - 36)) * int(size * LINE)
 
 
 def _footer_h(settings) -> int:
@@ -144,53 +143,53 @@ def _footer_h(settings) -> int:
             + len(wrap_text(DISCLAIMER, df, w)) * int(DISC * LINE))
 
 
-def _fill(points, start: int, cap: int, settings) -> int:
+def _fill(points, start: int, cap: int, settings, size=BODY) -> int:
     """start부터 cap 높이에 들어가는 문장 수(최소 1)."""
     used, n = 0, 0
     for p in points[start:]:
-        h = _point_h(p, settings) + (POINT_GAP if n else 0)
+        h = _point_h(p, settings, size) + (POINT_GAP if n else 0)
         if n and used + h > cap:
             break
         used, n = used + h, n + 1
     return n
 
 
-def split_points(points: list[str], settings) -> tuple[list[list[str]], bool]:
-    """글 카드 1~2장으로 나눈 문장 묶음과 잘림 여부. 마지막 카드는 맨 아래 안내 자리를 뺀다."""
+def split_points(points: list[str], settings) -> tuple[list[list[str]], bool, int]:
+    """글 카드 1~2장으로 나눈 문장 묶음, 잘림 여부, 본문 글자 크기.
+
+    한 장에 조금 넘치면 글자를 MIN_BODY까지 줄여 한 장에 담는다. 그래도 안 되면 BODY 크기로 두 장.
+    마지막 카드는 맨 아래 안내 자리를 뺀다.
+    """
     if not points:
-        return [[]], False
+        return [[]], False, BODY
     full = _inner(settings)[1]
     last = full - _footer_h(settings)
-    if _fill(points, 0, last, settings) == len(points):
-        return [points], False
+    for size in range(BODY, MIN_BODY - 1, -2):
+        if _fill(points, 0, last, settings, size) == len(points):
+            return [points], False, size
     # 안내 문구가 들어갈 마지막 카드에 최소 1문장은 남긴다
     first = min(_fill(points, 0, full, settings), len(points) - 1)
     second = _fill(points, first, last, settings)
     groups = [points[:first]] + ([points[first:first + second]] if second else [])
-    return groups, first + second < len(points)
+    return groups, first + second < len(points), BODY
 
 
-def _text_card(post, pts, pool, settings, n: int, total: int, last: bool) -> Image.Image:
+def _text_card(post, pts, pool, settings, n: int, total: int, last: bool, size: int = BODY) -> Image.Image:
     W, H = settings.card_size
     bg = _photo(post, post.cover_photo, pool, settings, (W, H)).filter(ImageFilter.GaussianBlur(BLUR))
     img = Image.alpha_composite(bg.convert("RGBA"), Image.new("RGBA", (W, H), (0, 0, 0, SHADE)))
-    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(panel).rounded_rectangle((PAD, PANEL_TOP, W - PAD, H - PAD), radius=PANEL_RADIUS,
-                                            fill=WHITE + (PANEL_ALPHA,))
-    img = Image.alpha_composite(img, panel)
-    d = ImageDraw.Draw(img)
-    regular, bold = _fonts(settings)
-    accent = _hex(settings.accent_color)
+    d = ImageDraw.Draw(img, "RGBA")
+    regular, bold = _fonts(settings, size)
     x0, y = PAD + INNER, PANEL_TOP + INNER
     max_w = _inner(settings)[0]
-    step = int(BODY * LINE)
+    step = int(size * LINE)
     for p in pts:
-        d.ellipse((x0, y + step // 2 - 8, x0 + 14, y + step // 2 + 6), fill=accent)
+        d.ellipse((x0, y + step // 2 - 8, x0 + 14, y + step // 2 + 6), fill=YELLOW)
         for line in _rich_wrap(drawable(p, bold), regular, bold, max_w - 36):
             x = x0 + 36
             for t, b in line:
                 f = bold if b else regular
-                d.text((x, y + (step - BODY) // 2 - 4), t, font=f, fill=accent if b else TEXT)
+                d.text((x, y + (step - size) // 2 - 4), t, font=f, fill=YELLOW if b else WHITE)
                 x += f.getlength(t)
             y += step
         y += POINT_GAP
@@ -198,13 +197,13 @@ def _text_card(post, pts, pool, settings, n: int, total: int, last: bool) -> Ima
         f, df = _font(settings.font_regular, FOOT), _font(settings.font_regular, DISC)
         fl, dl = wrap_text(FOOTER, f, max_w), wrap_text(DISCLAIMER, df, max_w)
         fy = H - PAD - INNER - len(dl) * int(DISC * LINE) - 12 - len(fl) * int(FOOT * LINE)
-        d.line((x0, fy - 24, x0 + max_w, fy - 24), fill=(220, 220, 220), width=2)
+        d.line((x0, fy - 24, x0 + max_w, fy - 24), fill=(120, 120, 120), width=2)
         for line in fl:
-            d.text((x0, fy), line, font=f, fill=SUB)
+            d.text((x0, fy), line, font=f, fill=(225, 225, 225))
             fy += int(FOOT * LINE)
         fy += 12
         for line in dl:
-            d.text((x0, fy), line, font=df, fill=(140, 140, 140))
+            d.text((x0, fy), line, font=df, fill=(185, 185, 185))
             fy += int(DISC * LINE)
     _page_label(img, n, total, settings)
     return img
@@ -216,11 +215,11 @@ def render_photo_post(post, pool, settings, out_dir: Path) -> RenderResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("card_*.jpg"):
         old.unlink()
-    groups, cut = split_points(post_points(post), settings)
+    groups, cut, size = split_points(post_points(post), settings)
     post.warnings = [w for w in post.warnings if w != TRUNCATED] + ([TRUNCATED] if cut else [])
     total = len(groups) + 1
     images = [_cover(post, pool, settings, total)]
-    images += [_text_card(post, g, pool, settings, i + 2, total, i == len(groups) - 1)
+    images += [_text_card(post, g, pool, settings, i + 2, total, i == len(groups) - 1, size)
                for i, g in enumerate(groups)]
     files = []
     for n, img in enumerate(images, start=1):
