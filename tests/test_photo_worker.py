@@ -15,7 +15,8 @@ def setup(tmp_path, runner=None, exe="codex"):
     p = Post(id="p1", topic="t", category="c", title="채소 3가지", cover_photo_prompt="채소",
              photos_state="pending", caption="캡션", points=["**가** 하나", "**나** 둘", "**다** 셋"])
     st.add(p)
-    w = PhotoWorker(st, s, pool(tmp_path), lambda: TODAY, runner=runner or FakeRunner(), exe_fn=lambda: exe)
+    w = PhotoWorker(st, s, pool(tmp_path), lambda: TODAY, runner=runner or FakeRunner(), exe_fn=lambda: exe,
+                    agy_fn=lambda: None)
     return s, st, w
 
 
@@ -99,3 +100,12 @@ def test_merge_photo_fields_copies_only_photo_fields():
     merge_photo_fields(old, latest)
     assert old.points == ["사용자 **문장**"]
     assert old.cover_photo == "slot_00.png" and old.cover_photo_source == "codex" and old.photos_state == "done"
+
+
+def test_process_uses_antigravity_backup(tmp_path):
+    from tests.test_imagegen import FakeAgy
+    s, st, w = setup(tmp_path, runner=FakeRunner("none"))
+    w.agy_fn, w.agy_runner, w.brain, w.settle = (lambda: "agy"), FakeAgy(tmp_path / "brain"), tmp_path / "brain", 0
+    w.process("p1")
+    p = st.get("p1")
+    assert p.photos_state == "done" and p.cover_photo_source == "antigravity" and p.warnings == []

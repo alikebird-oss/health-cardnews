@@ -11,7 +11,7 @@ import threading
 import traceback
 from pathlib import Path
 
-from ..imagegen import PhotoUsage, find_codex, make_cover_photo, photo_warnings
+from ..imagegen import PhotoUsage, find_agy, find_codex, make_cover_photo, photo_warnings
 from ..models import Post
 from ..renderer import render
 
@@ -26,9 +26,12 @@ def merge_photo_fields(dst: Post, src: Post) -> None:
 
 
 class PhotoWorker:
-    def __init__(self, store, settings, pool, today_fn, runner=subprocess.run, exe_fn=find_codex):
+    def __init__(self, store, settings, pool, today_fn, runner=subprocess.run, exe_fn=find_codex,
+                 agy_fn=find_agy, agy_runner=subprocess.run):
         self.store, self.settings, self.pool = store, settings, pool
         self.today_fn, self.runner, self.exe_fn = today_fn, runner, exe_fn
+        self.agy_fn, self.agy_runner = agy_fn, agy_runner
+        self.brain, self.settle = None, 30  # agy 그림 폴더(None=기본), 그림을 기다리는 초
         self.queue: queue.Queue = queue.Queue()
         self.usage = PhotoUsage(Path(settings.data_dir) / "photo_usage.json", settings.image_daily_limit)
         self._progress: dict[str, tuple[int, int]] = {}
@@ -78,7 +81,8 @@ class PhotoWorker:
         try:
             work = Post.from_dict(post.to_dict())
             limit_hit = make_cover_photo(work, self.settings, self.pool, self.usage, self.today_fn(),
-                                         self.exe_fn(), runner=self.runner)
+                                         self.exe_fn(), runner=self.runner, agy=self.agy_fn(),
+                                         agy_runner=self.agy_runner, brain=self.brain, settle=self.settle)
             with self.store.lock:
                 latest = self._get(post_id)
                 if latest is None or latest.status not in WORKABLE:

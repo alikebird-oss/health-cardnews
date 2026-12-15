@@ -1,13 +1,16 @@
-"""사진형 카드의 사진 만들기: Codex CLI(`$imagegen`)를 한 번씩 실행해 카드별 사진을 만든다.
+"""사진형 카드의 표지 사진 만들기.
 
-노트북에서만 돈다(사용자의 ChatGPT 로그인). 실패하거나 하루 한도를 넘으면 배경 풀 사진으로 대신한다.
+Codex CLI(`$imagegen`)로 먼저 만들고, 실패하거나 하루 한도에 걸리면 Antigravity CLI(`agy`)가
+대신 그린다. 둘 다 안 되면 배경 풀 사진으로 대신한다. 노트북에서만 돈다(사용자 로그인).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import time
 from datetime import date
 from pathlib import Path
 
@@ -27,6 +30,23 @@ def find_codex(which=shutil.which) -> str | None:
         if exe.exists():
             return str(exe)
     return None
+
+
+def find_agy(which=shutil.which) -> str | None:
+    found = which("agy")
+    if found:
+        return found
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        exe = Path(local) / "agy" / "bin" / "agy.exe"
+        if exe.exists():
+            return str(exe)
+    return None
+
+
+def agy_brain_dir() -> Path:
+    """agy가 대화마다 만든 파일(그림 포함)을 두는 곳: brain/<대화id>/."""
+    return Path.home() / ".gemini" / "antigravity-cli" / "brain"
 
 
 def photo_dir(settings, post_id: str) -> Path:
@@ -54,6 +74,54 @@ def generate_photo(prompt: str, out_path: Path, exe: str, timeout: int, runner=s
         return False
 
 
+AGY_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _agy_images(brain: Path, conversation_id: str | None, since: float) -> list[Path]:
+    """agy가 만든 그림: 대화 폴더 바로 아래 이미지(내부 기록 폴더는 빼고). 대화id를 모르면 시작 뒤에 생긴 것."""
+    folders = [brain / conversation_id] if conversation_id else [d for d in brain.glob("*") if d.is_dir()]
+    found = [f for d in folders for f in d.glob("*")
+             if f.is_file() and f.suffix.lower() in AGY_IMAGE_SUFFIXES and f.stat().st_mtime >= since]
+    return sorted(found, key=lambda f: f.stat().st_mtime, reverse=True)
+
+
+def generate_photo_agy(prompt: str, folder: Path, exe: str, timeout: int, brain: Path | None = None,
+                       runner=subprocess.run, settle: int = 30) -> str | None:
+    """agy로 그림 1장을 그려 folder/slot_00.<확장자>로 복사하고 그 이름을 돌려준다. 실패하면 None.
+
+    agy는 그림을 지정한 폴더가 아니라 brain/<대화id>/ 에 두므로 거기서 찾아온다.
+    """
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    brain = Path(brain) if brain is not None else agy_brain_dir()
+    request = (f"generate_image 도구로 이미지 1장만 만들어 줘. 비율은 세로 3:4. "
+               f"내용: {prompt}{PHOTO_SUFFIX} 이미지를 만든 뒤에는 다른 작업은 하지 마.")
+    cmd = [exe, "--mode", "accept-edits", "--output-format", "json",
+           "--print-timeout", f"{timeout}s", "-p", request]
+    start = time.time() - 1
+    try:
+        res = runner(cmd, cwd=str(folder), capture_output=True, text=True,
+                     encoding="utf-8", errors="replace", timeout=timeout + 30)
+    except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r'"conversation_id"\s*:\s*"([^"]+)"', res.stdout or "")
+    cid = m.group(1) if m else None
+    deadline = time.time() + settle
+    while True:
+        for src in _agy_images(brain, cid, start):
+            try:
+                with Image.open(src) as im:
+                    im.verify()
+            except Exception:
+                continue
+            name = f"slot_00{src.suffix.lower()}"
+            shutil.copyfile(src, folder / name)
+            return name
+        if time.time() >= deadline:
+            return None
+        time.sleep(3)
+
+
 class PhotoUsage:
     """하루에 만든 사진 장수: {"date": "YYYY-MM-DD", "count": n}."""
 
@@ -78,8 +146,12 @@ class PhotoUsage:
 
 
 def make_cover_photo(post, settings, pool, usage: PhotoUsage, today: date, exe: str | None,
-                     runner=subprocess.run) -> bool:
-    """표지 사진(cover_photo, cover_photo_source)을 채운다. 하루 한도에 걸렸으면 True."""
+                     runner=subprocess.run, agy: str | None = None, agy_runner=subprocess.run,
+                     brain: Path | None = None, settle: int = 30) -> bool:
+    """표지 사진(cover_photo, cover_photo_source)을 채운다. Codex → Antigravity → 배경 풀 순서.
+
+    Codex 하루 한도에 걸렸고 대체 사진을 썼으면 True.
+    """
     folder = photo_dir(settings, post.id)
     folder.mkdir(parents=True, exist_ok=True)
     prompt = post.cover_photo_prompt.strip()
@@ -93,6 +165,12 @@ def make_cover_photo(post, settings, pool, usage: PhotoUsage, today: date, exe: 
                     return False
         else:
             limit_hit = True
+    if prompt and agy:
+        name = generate_photo_agy(prompt, folder, agy, settings.image_timeout, brain=brain,
+                                  runner=agy_runner, settle=settle)
+        if name:
+            post.cover_photo, post.cover_photo_source = name, "antigravity"
+            return False
     picked = pool.pick() if pool is not None else None
     if picked is not None:
         name = f"slot_00{picked.suffix.lower()}"

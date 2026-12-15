@@ -4,8 +4,8 @@ from pathlib import Path
 
 from cardnews.backgrounds import BackgroundPool
 from cardnews.config import Settings
-from cardnews.imagegen import (PhotoUsage, find_codex, generate_photo, make_cover_photo, photo_dir,
-                               photo_warnings)
+from cardnews.imagegen import (PhotoUsage, find_agy, find_codex, generate_photo, generate_photo_agy,
+                               make_cover_photo, photo_dir, photo_warnings)
 from cardnews.models import Post
 from tests.helpers import make_image
 
@@ -114,3 +114,84 @@ def test_find_codex_falls_back_to_localappdata(tmp_path, monkeypatch):
     assert find_codex(which=lambda n: "C:/x/codex.exe") == "C:/x/codex.exe"
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "none"))
     assert find_codex(which=lambda n: None) is None
+
+
+class FakeAgy:
+    """agy -p 대신: mode='ok'면 brain/<대화id>/ 에 그림을 남기고, 'none'이면 안 남기고, 'timeout'이면 시간 초과."""
+
+    def __init__(self, brain, *modes):
+        self.brain, self.modes, self.calls = Path(brain), list(modes) or ["ok"], []
+
+    def __call__(self, cmd, cwd=None, **kw):
+        self.calls.append((cmd, cwd))
+        mode = self.modes.pop(0) if len(self.modes) > 1 else self.modes[0]
+        if mode == "timeout":
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
+        cid = f"conv-{len(self.calls)}"
+        if mode == "ok":
+            media = self.brain / cid / ".system_generated" / "logs" / "media"
+            media.mkdir(parents=True, exist_ok=True)
+            make_image(self.brain / cid / "cover_1797.jpg", size=(768, 1024))
+            make_image(media / "x.jpg", size=(10, 10))
+        out = '{"conversation_id":"%s","status":"SUCCESS","response":"done"}' % cid
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+def test_generate_photo_agy_copies_image_from_brain(tmp_path):
+    a = FakeAgy(tmp_path / "brain")
+    name = generate_photo_agy("브로콜리", tmp_path / "out", "agy", 240, brain=tmp_path / "brain", runner=a, settle=0)
+    assert name == "slot_00.jpg" and (tmp_path / "out" / "slot_00.jpg").exists()
+    cmd, cwd = a.calls[0]
+    assert cmd[0] == "agy" and "-p" in cmd and cmd[cmd.index("--output-format") + 1] == "json"
+    request = cmd[cmd.index("-p") + 1]
+    assert "generate_image" in request and "브로콜리" in request and "3:4" in request
+    assert Path(cwd) == tmp_path / "out"
+
+
+def test_generate_photo_agy_without_image_or_on_timeout_returns_none(tmp_path):
+    for mode in ("none", "timeout"):
+        a = FakeAgy(tmp_path / "brain", mode)
+        assert generate_photo_agy("x", tmp_path / "out", "agy", 1, brain=tmp_path / "brain", runner=a, settle=0) is None
+    assert not (tmp_path / "out" / "slot_00.jpg").exists()
+
+
+def test_make_cover_photo_uses_antigravity_when_codex_fails(tmp_path):
+    p, s, a = post(), settings(tmp_path), FakeAgy(tmp_path / "brain")
+    hit = make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 30), TODAY, "codex",
+                           runner=FakeRunner("none"), agy="agy", agy_runner=a, brain=tmp_path / "brain", settle=0)
+    assert hit is False and len(a.calls) == 1
+    assert p.cover_photo == "slot_00.jpg" and p.cover_photo_source == "antigravity"
+    assert (photo_dir(s, "p1") / "slot_00.jpg").exists()
+    assert photo_warnings(p, hit, 30) == []
+
+
+def test_make_cover_photo_uses_antigravity_when_codex_limit_hit(tmp_path):
+    p, s, a, r = post(), settings(tmp_path), FakeAgy(tmp_path / "brain"), FakeRunner()
+    hit = make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 0), TODAY, "codex",
+                           runner=r, agy="agy", agy_runner=a, brain=tmp_path / "brain", settle=0)
+    assert r.calls == [] and hit is False and p.cover_photo_source == "antigravity"
+
+
+def test_make_cover_photo_codex_success_skips_antigravity(tmp_path):
+    p, s, a = post(), settings(tmp_path), FakeAgy(tmp_path / "brain")
+    make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 30), TODAY, "codex",
+                     runner=FakeRunner(), agy="agy", agy_runner=a, brain=tmp_path / "brain", settle=0)
+    assert a.calls == [] and p.cover_photo_source == "codex"
+
+
+def test_make_cover_photo_both_fail_uses_pool(tmp_path):
+    p, s, a = post(), settings(tmp_path), FakeAgy(tmp_path / "brain", "none")
+    hit = make_cover_photo(p, s, pool(tmp_path), PhotoUsage(tmp_path / "u.json", 0), TODAY, "codex",
+                           runner=FakeRunner(), agy="agy", agy_runner=a, brain=tmp_path / "brain", settle=0)
+    assert hit is True and p.cover_photo_source == "fallback" and len(a.calls) == 1
+
+
+def test_find_agy_falls_back_to_localappdata(tmp_path, monkeypatch):
+    exe = tmp_path / "agy" / "bin" / "agy.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert find_agy(which=lambda n: None) == str(exe)
+    assert find_agy(which=lambda n: "C:/x/agy.exe") == "C:/x/agy.exe"
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "none"))
+    assert find_agy(which=lambda n: None) is None

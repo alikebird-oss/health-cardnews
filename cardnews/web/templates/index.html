@@ -113,6 +113,7 @@
     <div class="thumbs">{% for f in p.image_files %}<div style="display:inline-block;vertical-align:top;text-align:center">
       <img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">
       {% if loop.index == 1 and p.cover_photo_source == 'fallback' %}<div class="muted">대체 사진</div>{% endif %}
+      {% if loop.index == 1 and p.cover_photo_source == 'antigravity' %}<div class="muted">앤티그래비티 사진</div>{% endif %}
       {% if editable and loop.index == 1 %}<form method="post" action="/post/{{ p.id }}/photo/1"><button class="secondary" style="padding:2px 8px;font-size:12px">다시 만들기</button></form>{% endif %}
     </div>{% endfor %}</div>
   {% else %}
