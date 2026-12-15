@@ -4,7 +4,7 @@ from cardnews import renderer
 from cardnews.config import Settings
 from cardnews.imagegen import photo_dir
 from cardnews.models import Card, Post
-from cardnews.photo_renderer import (BODY, MIN_BODY, TRUNCATED, _split_digits, footer_lines, post_points, render_photo_post,
+from cardnews.photo_renderer import (BODY, MIN_BODY, TRUNCATED, footer_lines, post_points, render_photo_post,
                                      split_points)
 from cardnews.safety import DISCLAIMER
 from tests.helpers import make_image
@@ -109,9 +109,17 @@ def test_single_card_uses_points_without_bold_marks():
     assert renderer.single_card_lines(post)[1] == "· 낮잠은 20분 이내가 좋아요"
 
 
-def test_title_number_split():
-    assert _split_digits("채소 3가지") == [("채소 ", False), ("3", True), ("가지", False)]
-    assert _split_digits("숫자 없음") == [("숫자 없음", False)]
+def test_title_marks_highlight_claude_chosen_phrase():
+    from cardnews.photo_renderer import _title_marks
+    plain, marks = _title_marks("출근길 **2층 계단**, 별 효과 없을까요?")
+    assert plain == "출근길 2층 계단, 별 효과 없을까요?"
+    assert "".join(plain[i] for i in sorted(marks)) == "2층 계단"
+
+
+def test_title_marks_fall_back_to_digits_without_markers():
+    from cardnews.photo_renderer import _title_marks
+    plain, marks = _title_marks("채소 3가지")
+    assert plain == "채소 3가지" and marks == {3}
 
 
 def test_slight_overflow_shrinks_text_into_one_card(tmp_path):
@@ -145,3 +153,10 @@ def test_cover_title_breaks_after_comma_and_balances():
     assert balance_lines("짧은 제목", f, 952, 1) == ["짧은 제목"]
     for line in balance_lines("우리 몸 세포, 7년마다 전부 바뀔까요?", f, 952, 2):
         assert f.getlength(line) <= 952
+
+
+def test_marked_title_renders_and_single_card_strips_marks(tmp_path):
+    post = photo_post()
+    post.title = "낮잠 **30분** 넘기면 생기는 일"
+    assert len(render_photo_post(post, None, with_photo(tmp_path, post), tmp_path / "out").files) == 2
+    assert renderer.single_card_lines(post)[0] == "낮잠 30분 넘기면 생기는 일"

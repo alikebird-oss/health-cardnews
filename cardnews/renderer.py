@@ -185,7 +185,7 @@ def render_post(post, pool, settings, out_dir: Path) -> RenderResult:
     x, y = MARGIN + PAD, 660 + PAD
     d.text((x, y), post.category, font=_font(bold, 36), fill=accent)
     y += 70
-    lines, f = fit_text(post.title or post.topic, bold, text_w, H - MARGIN - PAD - y - 60, 88, 52)
+    lines, f = fit_text(strip_bold(post.title or post.topic), bold, text_w, H - MARGIN - PAD - y - 60, 88, 52)
     _draw_lines(d, lines, f, x, y, TEXT)
     d.text((x, H - MARGIN - PAD - 34), "옆으로 넘겨 보세요 →", font=_font(regular, 32), fill=SUB)
     files.append(out_dir / "card_01.jpg")
@@ -234,7 +234,7 @@ SINGLE_POINTS = 3
 
 def single_card_lines(post) -> list[str]:
     heads = [strip_bold(p) for p in post.points] or [c.heading for c in post.cards]
-    return [post.title or post.topic, *[f"· {h}" for h in heads[:SINGLE_POINTS]], DISCLAIMER]
+    return [strip_bold(post.title or post.topic), *[f"· {h}" for h in heads[:SINGLE_POINTS]], DISCLAIMER]
 
 
 def _prepare(out_dir: Path, pool, settings):
@@ -266,7 +266,7 @@ def render_single(post, pool, settings, out_dir: Path) -> RenderResult:
     x, y = MARGIN + PAD, top + PAD
     d.text((x, y), post.category, font=_font(bold, 34), fill=accent)
     y += 64
-    lines, f = fit_text(post.title or post.topic, bold, text_w, 260, 76, 48)
+    lines, f = fit_text(strip_bold(post.title or post.topic), bold, text_w, 260, 76, 48)
     y = _draw_lines(d, lines, f, x, y, TEXT) + 16
     d.rectangle((x, y, x + 96, y + 10), fill=accent)
     y += 50

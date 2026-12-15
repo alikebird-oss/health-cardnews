@@ -433,7 +433,7 @@ def create_app(deps: Deps) -> Flask:
         used = ref_dir() / "used"
         used.mkdir(exist_ok=True)
         path.replace(used / path.name)
-        flash(f"참고 게시물을 바탕으로 새 초안을 만들었습니다: 「{post.title}」. 원문과 비슷한 표현이 있으면 경고로 표시됩니다.")
+        flash(f"참고 게시물을 바탕으로 새 초안을 만들었습니다: 「{post.title.replace("**", "")}」. 원문과 비슷한 표현이 있으면 경고로 표시됩니다.")
         return redirect(url_for("index") + f"#post-{post.id}")
 
     @app.post("/trends/search")
@@ -495,7 +495,7 @@ def create_app(deps: Deps) -> Flask:
             raise UserError(str(e))
         queue_photos(post)
         deps.trend_store.mark_used(media_id)
-        flash(f"{item.source}의 인기 게시물을 참고해 새 초안을 만들었습니다: 「{post.title}」")
+        flash(f"{item.source}의 인기 게시물을 참고해 새 초안을 만들었습니다: 「{post.title.replace("**", "")}」")
         return redirect(url_for("index") + f"#post-{post.id}")
 
     @app.post("/trends/settings")

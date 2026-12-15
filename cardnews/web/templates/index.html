@@ -25,7 +25,7 @@
   {% endfor %}
 </div>
 
-{% if cloud_pending %}<div class="danger"><b>클라우드에 아직 승인 상태로 남은 게시물 {{ cloud_pending|length }}개</b>: {% for p in cloud_pending %}「{{ p.title or p.topic }}」 {% endfor %}— 예약 시간에 올라갈 수 있습니다. <form method="post" action="/sync" style="display:inline"><button>지금 GitHub로 보내서 취소하기</button></form></div>{% endif %}
+{% if cloud_pending %}<div class="danger"><b>클라우드에 아직 승인 상태로 남은 게시물 {{ cloud_pending|length }}개</b>: {% for p in cloud_pending %}「{{ (p.title or p.topic)|replace('**', '') }}」 {% endfor %}— 예약 시간에 올라갈 수 있습니다. <form method="post" action="/sync" style="display:inline"><button>지금 GitHub로 보내서 취소하기</button></form></div>{% endif %}
 {% if token_warning %}<div class="danger">{{ token_warning }} <a href="/wizard">연결 설정에서 토큰 다시 입력</a></div>{% endif %}
 {% if pool_low %}<div class="notice"><b>배경 풀 보충 필요</b>: 지금 쓸 수 있는 배경이 {{ pool_size }}장입니다. ChatGPT 앱에서 글씨 없는 배경을 만들어 <code>{{ pool_dir }}</code> 폴더에 20~30장 넣어 주세요. (없으면 기본 배경을 씁니다)</div>{% endif %}
 {% if pending %}<div class="notice">새 배경 {{ pending }}장을 검사하는 중입니다 (글씨·로고·워터마크 확인). 잠시 뒤 새로고침하면 반영됩니다.</div>{% endif %}
@@ -100,11 +100,11 @@
 {% macro post_card(p, editable=True) %}
 <div class="card" id="post-{{ p.id }}">
   <div class="post-head">
-    <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ p.title or p.topic }}</b></div>
+    <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
     <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
   {% if editable and p.title_options %}<div class="muted" style="margin:4px 0">다른 제목 후보:
-    {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" style="padding:2px 8px;font-size:13px">{{ t }}</button></form> {% endfor %}</div>{% endif %}
+    {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" style="padding:2px 8px;font-size:13px">{{ t|replace('**', '') }}</button></form> {% endfor %}</div>{% endif %}
   {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
   {% if p.is_photo_post %}
@@ -121,7 +121,7 @@
   {% if editable %}
   <details><summary>글 고치기</summary>
     <form method="post" action="/post/{{ p.id }}/edit">
-      <label>제목</label><input name="title" value="{{ p.title }}">
+      <label>제목 (노랗게 칠할 말은 **이렇게** 감싸요)</label><input name="title" value="{{ p.title }}">
       <div class="cards-edit" style="margin-top:8px">
         {% if p.is_photo_post and (p.points or not p.cards) %}<p class="muted">문장 3~6개. 핵심어는 **이렇게** 감싸면 굵게 나와요. 빈 칸은 빠져요.</p>
         {% for i in range(6) %}<input name="point_{{ i }}" value="{{ p.points[i] if i < p.points|length else '' }}" placeholder="문장 {{ i + 1 }}">{% endfor %}

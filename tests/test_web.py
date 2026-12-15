@@ -531,3 +531,12 @@ def test_pick_title_option_swaps_and_rerenders(ctx):
     p = deps.store.get("p1")
     assert p.title == "다른 제목 하나" and p.title_options == ["채소 3가지", "다른 제목 둘"]
     assert p.points[0] == "**브로콜리** 먹기" and p.caption.startswith("캡션")
+
+
+def test_index_shows_title_without_marks_but_edit_box_keeps_them(ctx):
+    deps, c = ctx
+    p = add_photo_post(deps)
+    p.title = "채소 **3가지**의 비밀"
+    deps.store.update(p)
+    html = c.get("/").get_data(as_text=True)
+    assert "채소 3가지의 비밀</b>" in html and 'value="채소 **3가지**의 비밀"' in html

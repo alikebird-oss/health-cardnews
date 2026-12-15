@@ -90,7 +90,7 @@ def similarity_warnings(post, source_text: str) -> list[str]:
     src = _norm(source_text)
     if len(src) < 10:
         return []
-    ours_parts = [post.title, post.caption.replace(DISCLAIMER, ""), *[f"{c.heading}{c.body}" for c in post.cards]]
+    ours_parts = [post.title.replace("**", ""), post.caption.replace(DISCLAIMER, ""), *[f"{c.heading}{c.body}" for c in post.cards]]
     ours = _norm("".join(ours_parts))
     warnings = []
     ratio = difflib.SequenceMatcher(None, ours, src, autojunk=False).ratio()

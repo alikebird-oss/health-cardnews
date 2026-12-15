@@ -59,9 +59,24 @@ def balance_lines(text: str, font, max_w: int, n: int) -> list[str]:
     return best or [text]
 
 
-def _split_digits(text: str) -> list[tuple[str, bool]]:
-    parts = [(m, bool(re.fullmatch(r"\d+", m))) for m in re.split(r"(\d+)", text) if m]
-    return parts or [(text, False)]
+def _title_marks(title: str) -> tuple[str, set[int]]:
+    """표지 제목의 (표시 뺀 글, 노랗게 칠할 글자 위치).
+
+    Claude가 '**2층 계단**'처럼 감싼 부분을 칠한다. 표시가 없는 옛 제목은 숫자만 칠한다.
+    """
+    marked = " ".join(title.split())
+    if "**" not in marked:
+        return marked, {i for i, ch in enumerate(marked) if ch.isdigit()}
+    plain, marks, on, i = [], set(), False, 0
+    while i < len(marked):
+        if marked.startswith("**", i):
+            on, i = not on, i + 2
+            continue
+        if on:
+            marks.add(len(plain))
+        plain.append(marked[i])
+        i += 1
+    return "".join(plain), marks
 
 
 def _photo(post, name: str, pool, settings, size) -> Image.Image:
@@ -97,8 +112,9 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     d = ImageDraw.Draw(img)
     bold, regular = settings.font_bold, settings.font_regular
     max_w = W - 2 * PAD
-    lines, f = fit_text(post.title or post.topic, bold, max_w, int(H * 0.30), 96, 60)
-    balanced = balance_lines(post.title or post.topic, f, max_w, len(lines))
+    plain, marks = _title_marks(post.title or post.topic)
+    lines, f = fit_text(plain, bold, max_w, int(H * 0.30), 96, 60)
+    balanced = balance_lines(plain, f, max_w, len(lines))
     if len(balanced) == len(lines):  # 균형 나눔이 들어갈 때만 바꾼다
         lines = balanced
     step = int(f.size * LINE)
@@ -106,11 +122,15 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     cf = _font(bold, 32)
     d.ellipse((PAD, y - 62, PAD + 16, y - 46), fill=YELLOW)
     d.text((PAD + 28, y - 74), drawable(settings.channel_name, cf), font=cf, fill=WHITE)
+    pos = 0
     for line in lines:
+        start = plain.find(line, pos)
+        start = pos if start < 0 else start
+        pos = start + len(line)
         x = PAD
-        for part, is_num in _split_digits(line):
-            d.text((x, y), part, font=f, fill=YELLOW if is_num else WHITE)
-            x += f.getlength(part)
+        for k, ch in enumerate(line):
+            d.text((x, y), ch, font=f, fill=YELLOW if (start + k) in marks else WHITE)
+            x += f.getlength(ch)
         y += step
     _page_label(img, 1, total, settings)
     return img

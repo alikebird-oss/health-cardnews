@@ -205,3 +205,16 @@ def test_prompt_has_scroll_stopping_title_rules():
     p = chain.calls[0][0]
     assert "title_candidates" in p and "스크롤" in p and "다음 장" in p
     assert "충격" in p  # 낚시성 표현 금지 예시
+
+
+def test_title_highlight_marks_do_not_count_toward_length():
+    t = "가" * 26 + "**나나나나**"  # 표시 빼면 30자
+    validate_post_dict(new(title=t, title_candidates=[t]))
+    with pytest.raises(WriterError):
+        validate_post_dict(new(title="가" * 27 + "**나나나나**"))
+
+
+def test_prompt_asks_to_mark_title_highlight():
+    chain = SeqChain(json.dumps(new(), ensure_ascii=False))
+    generate_post(chain, TOPIC, index=0)
+    assert "노란색" in chain.calls[0][0]

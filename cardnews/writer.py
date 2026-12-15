@@ -29,6 +29,7 @@ PROMPT = """너는 한국어 인스타그램 건강 정보 카드뉴스 작가�
   2) 흔한 통념을 뒤집거나("다들 ○○라고 알지만"), 읽는 사람의 일상과 바로 이어지게 써.
   3) '30분', '자기 전 폰'처럼 구체적인 숫자나 장면을 넣어.
   4) "충격", "이것만 먹으면", "의사들이 숨긴", "절대" 같은 낚시성·공포 표현과 과장은 금지. 내용과 다른 약속을 하지 마.
+- 제목마다 가장 눈에 띄어야 할 말 하나(예: '2층 계단', '7년마다', '공복')를 **이렇게** 별표 두 개로 감싸. 표지에서 그 부분만 노란색으로 칠해진다. 숫자가 있으면 숫자와 붙은 말까지 함께 감싸('**2층**'처럼, '**2**층'은 안 됨). 별표는 글자 수에 세지 않는다.
 - title_candidates에 위 규칙을 지킨 서로 다른 제목 후보 3개({max_title}자 이하)를 쓰고, 그중 가장 끌리는 하나를 title에 그대로 넣어.
 - points는 캡션 내용을 {min_points}~{max_points}개 짧은 문장(각 {max_point}자 이하)으로 정리해. 문장마다 핵심어 하나를 **이렇게** 별표 두 개로 감싸.
 - cover_photo_prompt는 표지에 쓸 사진 설명(한국어 한두 문장). 음식·사물 위주로, 글자·로고·사람 얼굴은 넣지 마.
@@ -60,11 +61,11 @@ def parse_post_json(text: str) -> dict:
 
 def validate_post_dict(d: dict) -> None:
     title = d.get("title")
-    if not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE:
+    if not isinstance(title, str) or not strip_bold(title).strip() or len(strip_bold(title)) > MAX_TITLE:
         raise WriterError(f"title은 1~{MAX_TITLE}자여야 합니다")
     cands = d.get("title_candidates", [])
     if not isinstance(cands, list) or len(cands) > MAX_TITLE_CANDIDATES or not all(
-            isinstance(t, str) and t.strip() and len(t.strip()) <= MAX_TITLE for t in cands):
+            isinstance(t, str) and t.strip() and len(strip_bold(t).strip()) <= MAX_TITLE for t in cands):
         raise WriterError(f"title_candidates는 {MAX_TITLE}자 이하 제목 {MAX_TITLE_CANDIDATES}개 이하여야 합니다")
     if "points" in d:
         _validate_points(d.get("points"))
