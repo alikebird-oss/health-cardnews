@@ -133,6 +133,7 @@
       <p class="muted">해시태그: {{ p.hashtags|join(' ') }}</p>
       <p class="muted">출처 후보: {{ p.sources|join(', ') }}</p>
       <button>수정 저장</button>
+      {% if p.warnings %}<button formaction="/post/{{ p.id }}/autofix" class="secondary" onclick="this.textContent='AI가 고치는 중... (1~3분)'">경고 자동으로 고치기</button><span class="muted"> 경고 부분만 AI가 고치고 다시 점검해요</span>{% endif %}
     </form>
   </details>
   {% endif %}

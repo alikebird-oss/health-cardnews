@@ -619,3 +619,24 @@ def test_trend_reader_failure_uses_thumbnail_then_explains(ctx, tmp_path):
     assert fetched == ["https://cdn/m1.jpg"]
     assert "읽지 못했어요" in r.get_data(as_text=True)
     assert deps.store.list("draft") == [] and not store.get("m1").used
+
+
+def test_autofix_button_fixes_warnings_and_returns_to_draft(ctx):
+    import json as _json
+    deps, c = ctx
+    add_post(deps, status="draft", warnings=["AI 점검: 과장된 표현"])
+    assert "경고 자동으로 고치기" in c.get("/").get_data(as_text=True)
+
+    class FixChain:
+        def generate(self, prompt, start=0):
+            if '"issues"' in prompt:
+                return '{"issues": []}', "fake"
+            return _json.dumps({"title": "낮잠 20분이 딱", "caption": "고친 캡션",
+                                "cards": [{"heading": f"H{i}", "body": "설명"} for i in range(4)]},
+                               ensure_ascii=False), "fake"
+    deps.chain_factory = lambda: FixChain()
+    r = c.post("/post/p1/autofix", follow_redirects=True)
+    p = deps.store.get("p1")
+    assert p.title == "낮잠 20분이 딱" and p.warnings == [] and p.status == "draft"
+    assert "경고를 모두 고쳤" in r.get_data(as_text=True)
+    assert c.post("/post/nope/autofix").status_code == 404

@@ -274,9 +274,17 @@ def create_app(deps: Deps) -> Flask:
             apply_disclaimer(post)
         else:
             run_safety(chain, post)
-        if post.reference:  # 참고 게시물로 만든 글은 고친 뒤에도 원문과 다시 비교
-            from ..reference import load_reference_source, similarity_warnings
-            post.warnings += similarity_warnings(post, load_reference_source(deps.settings.data_dir, post.id))
+        post.warnings += reference_warnings(post)
+        return save_edited(post, was, "수정했습니다. 다시 확인하고 승인해 주세요.")
+
+    def reference_warnings(post) -> list[str]:
+        if not post.reference:  # 참고 게시물로 만든 글은 고친 뒤에도 원문과 다시 비교
+            return []
+        from ..reference import load_reference_source, similarity_warnings
+        return similarity_warnings(post, load_reference_source(deps.settings.data_dir, post.id))
+
+    def save_edited(post, was: str, message: str):
+        pid = post.id
         pool = deps.pool if (post.background or post.is_photo_post) else None
         with deps.store.lock:
             if post.is_photo_post:  # 고치는 사이 사진 작업자가 바꾼 사진은 그대로 둔다
@@ -286,9 +294,30 @@ def create_app(deps: Deps) -> Flask:
             post.status = "draft"  # 수정하면 다시 승인받아야 한다
             post.scheduled_at = None
             deps.store.update(post)
-        flash("수정했습니다. 다시 확인하고 승인해 주세요.")
+        flash(message)
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
+
+    @app.post("/post/<pid>/autofix")
+    def autofix(pid):
+        from ..autofix import fix_post
+        post = get_post(pid)
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
+        was = post.status
+        try:
+            chain = deps.chain_factory()
+        except AllEnginesFailed:
+            raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
+        try:
+            ok, rounds = fix_post(chain, post, extra_check=reference_warnings)
+        except AllEnginesFailed:
+            raise UserError("AI가 응답하지 않아 고치지 못했습니다. 잠시 뒤 다시 눌러 주세요.")
+        if ok:
+            msg = "경고를 모두 고쳤습니다. 고친 글을 읽어 보고 승인해 주세요."
+        else:
+            msg = f"{rounds}번 고쳤지만 경고가 {len(post.warnings)}개 남았습니다. 남은 경고를 읽고 '글 고치기'에서 직접 다듬어 주세요."
+        return save_edited(post, was, msg)
 
     @app.post("/post/<pid>/approve")
     def approve(pid):
