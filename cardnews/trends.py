@@ -168,6 +168,8 @@ class TrendStore:
                 new += 1
             else:
                 it.used = old.used
+                if not it.caption and old.caption:  # 나중에 따로 읽어 둔 글은 다시 조사해도 지우지 않는다
+                    it.caption = old.caption
             state["items"][it.id] = it
         if searched_at:
             state["last_search"] = searched_at.isoformat()
@@ -181,6 +183,12 @@ class TrendStore:
         state = self._load()
         if media_id in state["items"]:
             state["items"][media_id].used = True
+            self._save(state)
+
+    def set_caption(self, media_id: str, caption: str) -> None:
+        state = self._load()
+        if media_id in state["items"]:
+            state["items"][media_id].caption = caption
             self._save(state)
 
     def set_error(self, message: str | None) -> None:

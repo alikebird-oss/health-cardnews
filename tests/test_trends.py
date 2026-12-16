@@ -161,3 +161,15 @@ def test_fb_token_never_written_to_files(tmp_path, mem_keyring, monkeypatch):
             assert b"FB_SECRET_TOKEN" not in f.read_bytes()
     secret_store.delete_secret("fb_token")
     assert secret_store.get_secret("fb_token") is None
+
+
+def test_merge_keeps_caption_read_later_and_set_caption(tmp_path):
+    from cardnews.trends import TrendItem, TrendStore
+    store = TrendStore(tmp_path / "t.json")
+    mk = lambda cap: TrendItem(id="e1", source="@a", caption=cap, like_count=1, comments_count=0,
+                               media_type="IMAGE", media_url="", permalink="p", timestamp="")
+    store.merge([mk("")])
+    store.set_caption("e1", "나중에 읽은 글")
+    assert store.get("e1").caption == "나중에 읽은 글"
+    store.merge([mk("")])  # 다시 조사해도 읽어 둔 글은 지우지 않는다
+    assert store.get("e1").caption == "나중에 읽은 글"

@@ -70,7 +70,7 @@
       <a href="{{ t.permalink }}" target="_blank" rel="noopener" class="muted">원문 보기</a>
       <select name="format" style="margin:6px 0"><option value="carousel">카드뉴스로</option><option value="single">1장으로</option></select>
       {% if t.caption %}<button onclick="this.textContent='만드는 중...'">이걸 참고해서 만들기</button>
-      {% else %}<button type="button" disabled>글을 못 읽어서 만들 수 없어요</button>{% endif %}
+      {% else %}<button onclick="this.textContent='글 읽고 만드는 중... (1~3분)'">이걸 참고해서 만들기<br><small>글 읽기부터 해요 (1~3분)</small></button>{% endif %}
     </form>{% endfor %}</div>
   {% elif search_ready %}<p class="muted">아직 찾은 후보가 없습니다. 아래에 채널 아이디를 넣고 "지금 검색"을 눌러 보세요.</p>{% endif %}
   <details style="margin-top:8px"><summary>검색할 채널·해시태그 고치기</summary>

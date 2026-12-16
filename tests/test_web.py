@@ -540,3 +540,82 @@ def test_index_shows_title_without_marks_but_edit_box_keeps_them(ctx):
     deps.store.update(p)
     html = c.get("/").get_data(as_text=True)
     assert "채소 3가지의 비밀</b>" in html and 'value="채소 **3가지**의 비밀"' in html
+
+
+def _write_chain():
+    import json as _json
+
+    class WriteChain:
+        def __init__(self):
+            self.prompts = []
+
+        def generate(self, prompt, start=0):
+            self.prompts.append(prompt)
+            if '"issues"' in prompt:
+                return '{"issues": []}', "fake"
+            if "캡션을 읽고" in prompt:
+                return _json.dumps({"topic": "아침 물 한 잔", "category": "음식·영양제", "hook": "숫자",
+                                    "structure": "숫자 목록", "why": "실용적"}, ensure_ascii=False), "fake"
+            return _json.dumps({"title": "아침 물, 왜 좋을까", "cards": [{"heading": "h", "body": "b"}] * 4,
+                                "caption": "c", "hashtags": ["#a"] * 5, "sources": []}, ensure_ascii=False), "fake"
+    return WriteChain()
+
+
+def test_trend_without_caption_reads_post_on_click(ctx, tmp_path):
+    deps, c = ctx
+    store, item = _trend_ctx(deps, tmp_path)
+    item.caption = ""
+    store.merge([item])
+    assert "글 읽기부터" in c.get("/").get_data(as_text=True)
+    chain = _write_chain()
+    deps.chain_factory = lambda: chain
+    asked = []
+    deps.post_reader = lambda link: asked.append(link) or {"caption": "공복 물 효과 정리", "image": "", "stopped": None}
+    c.post("/trends/m1/create", data={"format": "carousel"})
+    assert asked == ["https://instagram.com/p/m1"]
+    assert store.get("m1").caption == "공복 물 효과 정리" and store.get("m1").used
+    assert any("공복 물 효과 정리" in p for p in chain.prompts)
+    assert len(deps.store.list("draft")) == 1
+
+
+def test_trend_without_caption_falls_back_to_cover_image(ctx, tmp_path):
+    from cardnews.reference import ReferenceInsight
+    deps, c = ctx
+    store, item = _trend_ctx(deps, tmp_path)
+    item.caption = ""
+    store.merge([item])
+    deps.chain_factory = lambda: _write_chain()
+    deps.post_reader = lambda link: {"caption": "", "image": "https://cdn/og.jpg", "stopped": None}
+    fetched = []
+
+    def fetch(url, dest):
+        fetched.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        make_image(dest)
+        return dest
+    deps.image_fetcher = fetch
+    seen = []
+    deps.reference_analyzer = lambda path: seen.append(path) or ReferenceInsight(
+        source=path.name, topic="아침 물 한 잔", category="음식·영양제", hook="질문", structure="질문→이유", why="공감")
+    c.post("/trends/m1/create", data={"format": "single"})
+    assert fetched == ["https://cdn/og.jpg"] and seen
+    d = deps.store.list("draft")
+    assert len(d) == 1 and d[0].reference == "@health_kr" and d[0].format == "single"
+
+
+def test_trend_reader_failure_uses_thumbnail_then_explains(ctx, tmp_path):
+    deps, c = ctx
+    store, item = _trend_ctx(deps, tmp_path)
+    item.caption = ""
+    store.merge([item])
+    deps.chain_factory = lambda: _write_chain()
+
+    def broken(link):
+        raise RuntimeError("ego 없음")
+    deps.post_reader = broken
+    fetched = []
+    deps.image_fetcher = lambda url, dest: fetched.append(url) or None
+    r = c.post("/trends/m1/create", data={"format": "carousel"}, follow_redirects=True)
+    assert fetched == ["https://cdn/m1.jpg"]
+    assert "읽지 못했어요" in r.get_data(as_text=True)
+    assert deps.store.list("draft") == [] and not store.get("m1").used

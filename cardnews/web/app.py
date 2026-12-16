@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import threading
 import webbrowser
@@ -43,6 +44,8 @@ class Deps:
     discovery_factory: Callable[[], Any] | None = None
     trend_store: Any = None
     photo_worker: Any = None  # 사진형 카드의 사진을 백그라운드로 만든다
+    post_reader: Callable[[str], dict] | None = None  # 글이 없는 후보: 게시물 1개를 열어 글·표지 주소 읽기
+    image_fetcher: Callable[[str, Path], Path | None] | None = None  # 표지 사진 받기
 
 
 class UserError(Exception):
@@ -474,6 +477,40 @@ def create_app(deps: Deps) -> Flask:
             flash("ego 브라우저로 조사를 시작했습니다. 채널을 천천히 훑기 때문에 5~10분 걸립니다. 끝나면 새로고침하세요.")
         return redirect(url_for("index") + "#trends")
 
+    def read_trend_post(item) -> tuple[str, str]:
+        """글이 없는 후보: ego 브라우저로 그 게시물 1개만 열어 (글, 표지 주소)를 읽는다. 못 읽으면 빈 값."""
+        reader = deps.post_reader
+        if reader is None:
+            from ..ego_runner import find_ego, read_post
+            if not find_ego():
+                return "", ""
+            reader = lambda link: read_post(link, Path(deps.settings.data_dir), deps.now())
+        if ego_running.is_set():  # 채널 조사 중에는 브라우저를 같이 쓰지 않는다
+            return "", ""
+        ego_running.set()
+        try:
+            info = reader(item.permalink) or {}
+        except Exception:  # 못 읽으면 표지 사진으로 대신 만든다
+            info = {}
+        finally:
+            ego_running.clear()
+        return str(info.get("caption") or "").strip(), str(info.get("image") or "")
+
+    def analyze_trend_cover(media_id: str, image_url: str):
+        """글을 끝내 못 읽었을 때: 표지 사진 속 글자를 Claude가 읽어 주제를 잡는다."""
+        fetch = deps.image_fetcher
+        if fetch is None:
+            from ..ego_runner import download_image as fetch
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", media_id)
+        dest = Path(deps.settings.data_dir) / "trend_images" / f"{safe}.jpg"
+        path = fetch(image_url, dest) if image_url else None
+        if path is None:
+            raise ValueError("이 게시물은 글도 표지 사진도 읽지 못했어요. '원문 보기'로 확인한 뒤 다른 게시물을 골라 주세요.")
+        analyzer = deps.reference_analyzer
+        if analyzer is None:
+            from ..reference import analyze_reference_image as analyzer
+        return analyzer(path)
+
     @app.post("/trends/<media_id>/create")
     def trends_create(media_id):
         try:
@@ -488,8 +525,18 @@ def create_app(deps: Deps) -> Flask:
         except AllEnginesFailed:
             raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
         from ..reference import analyze_reference_text
+        caption, image_url = item.caption, ""
+        if not caption:
+            caption, image_url = read_trend_post(item)
+            if caption:
+                deps.trend_store.set_caption(media_id, caption)
+            image_url = image_url or item.media_url
         try:
-            insight = analyze_reference_text(chain, item.caption, source=item.source)
+            if caption:
+                insight = analyze_reference_text(chain, caption, source=item.source)
+            else:
+                insight = analyze_trend_cover(media_id, image_url)
+                insight.source = item.source
             post = make_post_from_reference(insight, fmt, deps.settings, deps.store, chain, deps.pool)
         except (ValueError, AllEnginesFailed) as e:
             raise UserError(str(e))
