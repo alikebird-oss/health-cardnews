@@ -128,4 +128,4 @@ def test_cover_photo_rules_allow_people_for_body_topics():
         assert "사람 얼굴은 넣지 마" not in text and "사람 얼굴 없음" not in text
         assert "로고" in text
     assert "표정" in rule and "유명인" in rule and "의사" in rule and "음식" in rule
-    assert "유명인" in imagegen.PHOTO_SUFFIX and "여백" in imagegen.PHOTO_SUFFIX
+    assert "유명인" in imagegen.PHOTO_SUFFIX and "15%" in imagegen.PHOTO_SUFFIX and "크게" in imagegen.PHOTO_SUFFIX
