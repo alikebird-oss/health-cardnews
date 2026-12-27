@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 import webbrowser
@@ -26,6 +27,7 @@ from ..setup_check import MIN_POOL
 from . import setup_routes, wizard_routes
 
 ACTIVE = ("approved", "publishing", "published")
+PORT = 5000
 REFRESH_EVERY = 60  # 초. 화면을 열 때 게시 결과를 다시 물어보는 최소 간격
 
 
@@ -824,14 +826,25 @@ def _make_discovery(root: Path, data: Path, tz):
                            now=lambda: datetime.now(tz))
 
 
+def already_running(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def main() -> None:
+    if already_running(PORT):  # 윈도우는 같은 주소로 두 번 켜져도 막지 않아, 옛 화면이 계속 나올 수 있다
+        print("\n[안내] 프로그램이 이미 켜져 있어요. 그래서 새로 켜지 않았습니다.\n"
+              f"  - 그대로 쓰려면: 이 창을 닫고 브라우저에서 http://127.0.0.1:{PORT} 을 여세요.\n"
+              "  - 새로 켜려면: 먼저 켠 '건강 카드뉴스' 검은 창을 모두 닫고 다시 켜 주세요.\n")
+        return
     deps = build_deps()
     app = create_app(deps)
     deps.photo_worker.start()  # 꺼지기 전 못 끝낸 사진도 이어서 만든다
-    url = "http://127.0.0.1:5000"
+    url = f"http://127.0.0.1:{PORT}"
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     print(f"카드뉴스 승인 화면: {url}  (이 창을 닫으면 프로그램이 꺼집니다)")
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    app.run(host="127.0.0.1", port=PORT, debug=False)
 
 
 if __name__ == "__main__":

@@ -103,3 +103,18 @@ def test_bulk_reject_without_any_check_says_so(ctx):
     r = c.post("/posts/reject")
     assert r.status_code == 400 and "체크한 글이 없습니다" in r.get_data(as_text=True)
     assert deps.store.get("p1").status == "draft"
+
+
+def test_second_start_stops_with_a_message(monkeypatch, capsys):
+    """이미 켜져 있으면 아무것도 시작하지 않고 알려만 준다(옛 화면이 계속 나오는 일을 막는다)."""
+    import socket
+    from cardnews.web import app as webapp
+    monkeypatch.setattr(webapp, "build_deps", lambda: (_ for _ in ()).throw(AssertionError("시작하면 안 된다")))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        monkeypatch.setattr(webapp, "PORT", s.getsockname()[1])
+        assert webapp.already_running(webapp.PORT)
+        webapp.main()
+    assert "이미 켜져 있어요" in capsys.readouterr().out
+    assert not webapp.already_running(webapp.PORT)  # 닫히면 다시 켤 수 있다
