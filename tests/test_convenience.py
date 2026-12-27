@@ -83,3 +83,23 @@ def test_cover_title_uses_one_more_line_rather_than_split_highlight():
     lines, font = cover_title_lines(plain, marks, Settings().font_bold, 952, 405)
     assert any("레몬 한 방울" in x for x in lines) and " ".join(lines) == plain
     assert all(font.getlength(x) <= 952 for x in lines) and len(lines) == 3 and font.size >= 80
+
+
+def test_checked_posts_are_rejected_together(ctx):
+    deps, c = ctx
+    for pid, status in (("a", "draft"), ("b", "failed"), ("c", "draft"), ("d", "approved")):
+        add_post(deps, pid=pid, status=status)
+    html = c.get("/").get_data(as_text=True)
+    assert all(f'name="ids" value="{x}"' in html for x in "abc") and 'name="ids" value="d"' not in html
+    # 예약된 글과 없는 글이 섞여 와도 초안과 실패한 글만 버린다
+    r = c.post("/posts/reject", data={"ids": ["a", "b", "d", "nope"]}, follow_redirects=True)
+    assert "2개를 버렸습니다" in r.get_data(as_text=True)
+    assert [deps.store.get(x).status for x in "abcd"] == ["rejected", "rejected", "draft", "approved"]
+
+
+def test_bulk_reject_without_any_check_says_so(ctx):
+    deps, c = ctx
+    add_post(deps)
+    r = c.post("/posts/reject")
+    assert r.status_code == 400 and "체크한 글이 없습니다" in r.get_data(as_text=True)
+    assert deps.store.get("p1").status == "draft"

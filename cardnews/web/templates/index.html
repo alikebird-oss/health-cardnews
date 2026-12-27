@@ -52,7 +52,7 @@
 {% macro post_card(p, editable=True) %}
 <div class="card" id="post-{{ p.id }}">
   <div class="post-head">
-    <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
+    <div>{% if p.status in ('draft', 'failed') %}<input type="checkbox" class="pick" form="bulk" name="ids" value="{{ p.id }}" aria-label="이 글 고르기" autocomplete="off">{% endif %}<span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
     <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
   {% if p.status == 'approved' and sent is not none %}{% if p.id in sent %}<div class="muted">✅ GitHub로 보냄 — 예약 시간에 올라가요</div>{% else %}<div class="warn"><b>⚠ 아직 GitHub로 안 보냄</b> — 이대로는 올라가지 않아요. 위의 "승인한 것 GitHub로 보내기"를 눌러 주세요.</div>{% endif %}{% endif %}
@@ -172,6 +172,28 @@
 </div>
 
 {% if groups.published %}<h2>최근 올라간 게시물</h2>{% for p in groups.published %}{{ post_card(p, False) }}{% endfor %}{% endif %}
+
+<form id="bulk" method="post" action="/posts/reject" hidden>
+  <b><span id="bulk-count">0</span>개 골랐어요</b>
+  <button type="button" class="secondary" id="bulk-all">모두 고르기</button>
+  <button type="button" class="secondary" id="bulk-none">고르기 취소</button>
+  <button class="bad" data-busy="버리는 중...">고른 글 버리기</button>
+</form>
+<script>
+(() => {
+  const bar = document.getElementById("bulk"), picks = [...document.querySelectorAll(".pick")];
+  const count = () => picks.filter((x) => x.checked).length;
+  const update = () => { bar.hidden = !count(); document.getElementById("bulk-count").textContent = count(); };
+  const setAll = (on) => { picks.forEach((x) => { x.checked = on; }); update(); };
+  picks.forEach((x) => x.addEventListener("change", update));
+  document.getElementById("bulk-all").onclick = () => setAll(true);
+  document.getElementById("bulk-none").onclick = () => setAll(false);
+  bar.addEventListener("submit", (e) => {
+    if (!confirm(`고른 글 ${count()}개를 버릴까요? 나중에 '버린 글'에서 되돌릴 수 있어요.`)) e.preventDefault();
+  });
+  update();
+})();
+</script>
 
 {% if groups.rejected %}<details class="card"><summary>버린 글 ({{ groups.rejected|length }})</summary>
   {% for p in groups.rejected %}<div class="row" id="post-{{ p.id }}" style="border-top:1px solid var(--line);padding:8px 0">

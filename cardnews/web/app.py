@@ -439,6 +439,20 @@ def create_app(deps: Deps) -> Flask:
         withdraw(was)
         return redirect(url_for("index"))
 
+    @app.post("/posts/reject")
+    def reject_checked():
+        """체크한 초안·실패한 글을 한번에 버린다. 예약된 글은 실수로 버리지 않게 건드리지 않는다."""
+        ids, count = set(request.form.getlist("ids")), 0
+        with deps.store.lock:
+            for post in deps.store.list():
+                if post.id in ids and post.status in ("draft", "failed"):
+                    deps.store.transition(post.id, "rejected")
+                    count += 1
+        if not count:
+            raise UserError("체크한 글이 없습니다")
+        flash(f"{count}개를 버렸습니다. 맨 아래 '버린 글'에서 되돌릴 수 있습니다.")
+        return redirect(url_for("index"))
+
     @app.post("/post/<pid>/restore")
     def restore(pid):
         post = get_post(pid)
