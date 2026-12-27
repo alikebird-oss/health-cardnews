@@ -16,6 +16,8 @@ YELLOW = (242, 201, 76)
 WHITE = (255, 255, 255)
 PAD = 64
 LINE = 1.45
+TITLE_LINE = 1.22   # 표지 제목은 줄 사이를 좁혀 한 덩어리로 보이게
+TITLE_STROKE = 1.5  # 사진 위에서 잘 보이게 글자를 조금 두껍게
 BLUR, SHADE = 24, 175  # 흰 패널 없이 글씨를 올리므로 더 어둡게
 PANEL_TOP = 140   # 글 영역 위쪽(쪽번호 아래)
 INNER = 56        # 글 영역 안쪽 여백
@@ -161,11 +163,11 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     max_w = W - 2 * PAD
     plain, marks = _title_marks(post.title or post.topic)
     lines, f = cover_title_lines(plain, marks, bold, max_w, int(H * 0.30))
-    step = int(f.size * LINE)
+    step = int(f.size * TITLE_LINE)
     y = H - PAD - len(lines) * step
     cf = _font(bold, 32)
-    d.ellipse((PAD, y - 62, PAD + 16, y - 46), fill=YELLOW)
-    d.text((PAD + 28, y - 74), drawable(settings.channel_name, cf), font=cf, fill=WHITE)
+    d.ellipse((PAD, y - 40, PAD + 16, y - 24), fill=YELLOW)
+    d.text((PAD + 28, y - 52), drawable(settings.channel_name, cf), font=cf, fill=WHITE)
     pos = 0
     for line in lines:
         start = plain.find(line, pos)
@@ -173,7 +175,8 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
         pos = start + len(line)
         x = PAD
         for k, ch in enumerate(line):
-            d.text((x, y), ch, font=f, fill=YELLOW if (start + k) in marks else WHITE)
+            color = YELLOW if (start + k) in marks else WHITE
+            d.text((x, y), ch, font=f, fill=color, stroke_width=TITLE_STROKE, stroke_fill=color)
             x += f.getlength(ch)
         y += step
     _page_label(img, 1, total, settings)

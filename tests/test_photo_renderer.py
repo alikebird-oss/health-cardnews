@@ -180,3 +180,23 @@ def test_cover_title_keeps_highlight_on_one_line():
     assert font2.size == fit_text(plain, Settings().font_bold, 952, 405, 96, 60)[1].size
     # 강조를 안 끊고는 못 나누면 그래도 나눈다(글이 넘치는 것보다 낫다)
     assert balance_lines("가나다라 마바사아", f, 952, 2, nobreak={1}) == ["가나다라", "마바사아"]
+
+
+def test_cover_title_lines_are_close_and_channel_name_sits_just_above(tmp_path):
+    """표지 제목은 줄 사이가 좁고, 채널 이름은 제목 바로 위에 붙는다."""
+    from types import SimpleNamespace
+    from cardnews.photo_renderer import WHITE, _cover
+    post = SimpleNamespace(title="하품은 왜 옮을까요? 피곤해서만은 아니에요", topic="하품", cover_photo="", background="", id="p1")
+    img = _cover(post, None, Settings(), 2).convert("RGB")
+    left = img.crop((0, 200, img.width, img.height))
+    rows = [bytes(WHITE) in left.crop((0, y, left.width, y + 1)).tobytes() for y in range(left.height)]
+    bands, start = [], None  # 흰 글씨가 있는 줄 묶음: 채널 이름, 제목 첫 줄, 제목 둘째 줄
+    for y, on in enumerate(rows + [False]):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            bands.append((start, y))
+            start = None
+    name, first, second = [b for b in bands if b[1] - b[0] > 10]
+    assert second[0] - first[0] <= 125  # 96pt 글자의 줄 사이(전에는 139)
+    assert 15 <= first[0] - name[1] <= 45
