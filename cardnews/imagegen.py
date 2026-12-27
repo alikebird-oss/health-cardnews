@@ -57,21 +57,33 @@ def photo_dir(settings, post_id: str) -> Path:
     return Path(settings.data_dir) / "photos" / post_id
 
 
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def generate_photo(prompt: str, out_path: Path, exe: str, timeout: int, runner=subprocess.run) -> bool:
+    """codex로 그림을 그려 out_path에 저장한다. 시간이 초과돼도 그림이 이미 온전히 저장됐으면 성공으로 본다."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     request = f"$imagegen {prompt}{PHOTO_SUFFIX} 만든 이미지를 현재 폴더에 {out_path.name} 로 저장해 줘."
     cmd = [exe, "exec", "--skip-git-repo-check", "-s", "workspace-write", "-"]
+    before = _file_stamp(out_path)
     try:
         runner(cmd, input=request, cwd=str(out_path.parent), capture_output=True, text=True,
                encoding="utf-8", errors="replace", timeout=timeout)
-    except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
+    except subprocess.TimeoutExpired:
+        pass  # 그림을 저장하고도 끝나지 않을 때가 있어 아래에서 파일을 확인한다
+    except (OSError, subprocess.SubprocessError):
         return False
-    if not out_path.exists():
-        return False
+    if _file_stamp(out_path) in (None, before):
+        return False  # 새 그림이 없다(예전 그림이 그대로 있는 경우 포함)
     try:
         with Image.open(out_path) as im:
-            im.verify()
+            im.load()  # 끝까지 읽어 저장하다 만 그림을 걸러낸다
         return True
     except Exception:
         out_path.unlink(missing_ok=True)

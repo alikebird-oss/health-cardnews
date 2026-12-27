@@ -59,6 +59,40 @@ def test_generate_photo_timeout_returns_false(tmp_path):
     assert generate_photo("x", tmp_path / "s.png", "codex", 1, runner=FakeRunner("timeout")) is False
 
 
+def saved_then_timeout(data=None):
+    """그림을 저장한 뒤에도 끝나지 않아 시간 초과가 나는 codex. data를 주면 그 내용을 그대로 저장한다."""
+    def run(cmd, input=None, cwd=None, **kw):
+        out = Path(cwd) / input.split("현재 폴더에 ")[1].split(" 로 저장")[0]
+        if data is None:
+            make_image(out, size=(800, 1000))
+        else:
+            out.write_bytes(data)
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
+    return run
+
+
+def test_generate_photo_keeps_image_saved_before_timeout(tmp_path):
+    out = tmp_path / "s.png"
+    assert generate_photo("x", out, "codex", 1, runner=saved_then_timeout()) is True
+    assert out.exists()
+
+
+def test_generate_photo_rejects_half_written_image_on_timeout(tmp_path):
+    make_image(tmp_path / "full.png", size=(800, 1000))
+    data = (tmp_path / "full.png").read_bytes()
+    out = tmp_path / "s.png"
+    assert generate_photo("x", out, "codex", 1, runner=saved_then_timeout(data[:len(data) // 2])) is False
+
+
+def test_generate_photo_does_not_count_the_old_image_as_new(tmp_path):
+    out = tmp_path / "s.png"
+    make_image(out, size=(800, 1000))
+    before = out.read_bytes()
+    for mode in ("timeout", "none"):
+        assert generate_photo("x", out, "codex", 1, runner=FakeRunner(mode)) is False
+        assert out.read_bytes() == before
+
+
 def test_generate_photo_missing_file_returns_false(tmp_path):
     assert generate_photo("x", tmp_path / "s.png", "codex", 1, runner=FakeRunner("none")) is False
 
