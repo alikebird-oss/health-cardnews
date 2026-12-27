@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import webbrowser
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta  # noqa: F401
@@ -25,6 +26,7 @@ from . import setup_routes, wizard_routes
 
 POOL_LOW = 10
 ACTIVE = ("approved", "publishing", "published")
+REFRESH_EVERY = 60  # 초. 화면을 열 때 게시 결과를 다시 물어보는 최소 간격
 
 
 @dataclass
@@ -37,6 +39,7 @@ class Deps:
     tracker: Any
     now: Callable[[], datetime]
     sync: Callable[[], str] | None = None
+    refresh: Callable[[], int] | None = None  # 게시 결과만 받아 오기
     extra: dict | None = None
     env: Callable[[], dict] = lambda: dict(os.environ)
     wizard: Any = None
@@ -122,6 +125,60 @@ def create_app(deps: Deps) -> Flask:
     def photo_progress(pid):
         return deps.photo_worker.progress(pid) if deps.photo_worker is not None else None
 
+    cloud = {"thread": None, "at": None, "error": False}
+    cloud_lock = threading.Lock()
+
+    def refresh_cloud(force: bool = False, wait: float = 8) -> None:
+        """게시 결과를 뒤에서 받아 온다. 인터넷이 느려도 화면은 wait초까지만 기다린다."""
+        if deps.refresh is None:
+            return
+
+        def work():
+            try:
+                deps.refresh()
+                cloud["error"] = False
+            except Exception:
+                cloud["error"] = True
+            cloud["at"] = time.monotonic()
+
+        with cloud_lock:
+            t = cloud["thread"]
+            if t is None or not t.is_alive():
+                if not force and cloud["at"] is not None and time.monotonic() - cloud["at"] < REFRESH_EVERY:
+                    return
+                t = cloud["thread"] = threading.Thread(target=work, daemon=True)
+                t.start()
+        t.join(wait)
+
+    @app.before_request
+    def block_already_published():
+        """예약 시간이 지난 글을 바꾸려 하면, 그사이 올라갔는지 먼저 확인한다."""
+        pid = (request.view_args or {}).get("pid")
+        if request.method != "POST" or not pid or deps.refresh is None:
+            return
+        try:
+            post = deps.store.get(pid)
+        except KeyError:
+            return
+        if post.status != "approved" or not post.scheduled_at or \
+                datetime.fromisoformat(post.scheduled_at) > deps.now():
+            return
+        refresh_cloud(force=True)
+        if deps.store.get(pid).status in ("publishing", "published"):
+            raise UserError("이미 인스타그램에 올라간(또는 올라가는 중인) 게시물이라 바꿀 수 없습니다.")
+
+    def send_approved(done: str) -> None:
+        """승인한 글을 바로 GitHub로 보낸다. 실패해도 승인은 남기고 분명히 알린다."""
+        if deps.sync is None:
+            flash(f"{done} 아직 GitHub가 연결되지 않아 자동으로 올라가지는 않습니다.")
+            return
+        try:
+            deps.sync()
+            flash(f"{done} GitHub로도 보냈습니다. 이제 프로그램과 컴퓨터를 꺼도 됩니다.")
+        except Exception as e:
+            flash(f"{done} ⚠ 그런데 아직 GitHub로 보내지 못했습니다. 이대로는 올라가지 않아요. "
+                  f"인터넷 연결을 확인하고 '승인한 것 GitHub로 보내기'를 눌러 주세요. ({e})")
+
     def withdraw(was_status: str) -> None:
         """승인됐던 게시물이 승인에서 벗어나면 클라우드 예약도 바로 취소한다."""
         if was_status != "approved" or deps.sync is None:
@@ -132,6 +189,17 @@ def create_app(deps: Deps) -> Flask:
         except Exception as e:
             flash(f"⚠ 클라우드에는 아직 승인 상태로 남아 있어 예약 시간에 올라갈 수 있습니다! "
                   f"인터넷 연결을 확인하고 'GitHub로 보내기'를 꼭 눌러 주세요. ({e})")
+
+    def sent_ids(posts) -> set | None:
+        """예약된 글 가운데 지금 승인 내용 그대로 GitHub에 있는 것. 확인할 수 없으면 None."""
+        from ..sync import read_remote_post_jsons
+        waiting = [p for p in posts if p.status == "approved"]
+        remote = read_remote_post_jsons(Path(deps.settings.publish_dir).parent, [p.id for p in waiting]) \
+            if waiting else {}
+        if remote is None:
+            return None
+        return {p.id for p in waiting if (d := remote.get(p.id)) and d.get("status") == "approved"
+                and d.get("attempt", 0) == p.attempts and d.get("scheduled_at") == p.scheduled_at}
 
     def cloud_still_approved(posts) -> list:
         """노트북에서는 승인이 아닌데 GitHub(원격 브랜치)에는 아직 approved로 남은 게시물.
@@ -159,6 +227,7 @@ def create_app(deps: Deps) -> Flask:
 
     @app.get("/")
     def index():
+        refresh_cloud()
         posts = sorted(deps.store.list(), key=lambda p: (p.scheduled_at or "", p.created_at))
         groups = {
             "draft": [p for p in posts if p.status == "draft"],
@@ -185,6 +254,8 @@ def create_app(deps: Deps) -> Flask:
         extra = (deps.extra or {}).get("index_context", lambda: {})()
         extra.setdefault("token_warning", setup_routes.token_warning(deps))
         extra.setdefault("cloud_pending", cloud_still_approved(posts))
+        extra.setdefault("sent", sent_ids(posts))
+        extra.setdefault("refresh_error", cloud["error"])
         extra.setdefault("references", list_references())
         client = discovery()
         last = deps.trend_store.last_search()
@@ -330,13 +401,15 @@ def create_app(deps: Deps) -> Flask:
             raise UserError("경고가 있는 게시물입니다. 내용을 확인한 뒤 '경고를 확인했습니다'에 체크하고 승인해 주세요.")
         raw = request.form.get("scheduled_at", "").strip()
         iso = _parse_local(raw, tz) if raw else next_free_slot(pid)
+        if raw and datetime.fromisoformat(iso) <= deps.now():
+            raise UserError(f"{iso[:16].replace('T', ' ')}은 이미 지난 시각입니다. 앞으로 올 시각을 고르거나, 칸을 비우면 다음 빈 시간으로 예약됩니다.")
         if len(active_on(_day_of(iso, tz), pid)) >= deps.settings.daily_cap:
             raise UserError(f"그날은 이미 하루 최대 {deps.settings.daily_cap}개가 예약되어 있습니다. 다른 날짜를 골라 주세요.")
         post.scheduled_at = iso
         post.status = "approved"
         post.attempts += 1  # 클라우드의 이전 결과보다 새 승인임을 표시
         deps.store.update(post)
-        flash(f"승인했습니다. {iso[:16].replace('T', ' ')}에 올라갑니다. 'GitHub로 보내기'를 눌러야 클라우드가 올릴 수 있습니다.")
+        send_approved(f"승인했습니다. 예약 시각은 {iso[:16].replace('T', ' ')}입니다.")
         return redirect(url_for("index"))
 
     @app.post("/post/<pid>/unapprove")
@@ -366,7 +439,7 @@ def create_app(deps: Deps) -> Flask:
             deps.store.transition(pid, "approved")
         except InvalidTransition as e:
             raise UserError(str(e))
-        flash("다시 올리도록 승인 상태로 돌렸습니다. 'GitHub로 보내기'를 눌러 주세요.")
+        send_approved("다시 올리도록 승인했습니다.")
         return redirect(url_for("index"))
 
     @app.post("/post/<pid>/photo/<int:n>")
@@ -410,6 +483,8 @@ def create_app(deps: Deps) -> Flask:
         post = get_post(pid)
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이 게시물은 배경을 바꿀 수 없습니다")
+        if post.is_photo_post and post.cover_photo:
+            raise UserError("표지 사진을 쓰는 게시물은 배경이 따로 없습니다. 표지 아래 '다시 만들기'로 사진을 바꿔 주세요.")
         action = request.form.get("action")
         if action == "exclude" and post.background:
             deps.pool.exclude(post.background)
@@ -673,13 +748,17 @@ def build_deps(root: Path = Path(".")) -> Deps:
             return "아직 GitHub 저장소가 연결되지 않았습니다(클라우드 예약 없음). '연결 설정'을 먼저 진행해 주세요."
         return sync_all(root, current, store)
 
+    def do_refresh() -> int:
+        from ..sync import refresh_statuses
+        return refresh_statuses(root, store) if load_settings(root / "settings.yaml").github_repo else 0
+
     pool = BackgroundPool(settings.pool_dir, data / "backgrounds_history.json",
                           screener=MarkScreener(data / "background_screening.json"))
     from .photo_worker import PhotoWorker
     worker = PhotoWorker(store, settings, pool, lambda: datetime.now(tz).date())
 
     return Deps(
-        settings=settings, store=store, sync=do_sync, photo_worker=worker,
+        settings=settings, store=store, sync=do_sync, refresh=do_refresh, photo_worker=worker,
         bank=TopicBank(data / "topics.json", Path(__file__).resolve().parent.parent / "seed_topics.yaml"),
         chain_factory=lambda: build_chain(settings, load_env(root / ".env")),
         pool=pool,

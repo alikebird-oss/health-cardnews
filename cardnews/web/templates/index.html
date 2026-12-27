@@ -26,6 +26,7 @@
 </div>
 
 {% if cloud_pending %}<div class="danger"><b>클라우드에 아직 승인 상태로 남은 게시물 {{ cloud_pending|length }}개</b>: {% for p in cloud_pending %}「{{ (p.title or p.topic)|replace('**', '') }}」 {% endfor %}— 예약 시간에 올라갈 수 있습니다. <form method="post" action="/sync" style="display:inline"><button>지금 GitHub로 보내서 취소하기</button></form></div>{% endif %}
+{% if refresh_error %}<div class="notice">GitHub에서 게시 결과를 받아 오지 못했습니다. 이미 올라간 글이 예약됨으로 보일 수 있어요. 인터넷을 확인하고 잠시 뒤 새로고침해 주세요.</div>{% endif %}
 {% if token_warning %}<div class="danger">{{ token_warning }} <a href="/wizard">연결 설정에서 토큰 다시 입력</a></div>{% endif %}
 {% if pool_low %}<div class="notice"><b>배경 풀 보충 필요</b>: 지금 쓸 수 있는 배경이 {{ pool_size }}장입니다. ChatGPT 앱에서 글씨 없는 배경을 만들어 <code>{{ pool_dir }}</code> 폴더에 20~30장 넣어 주세요. (없으면 기본 배경을 씁니다)</div>{% endif %}
 {% if pending %}<div class="notice">새 배경 {{ pending }}장을 검사하는 중입니다 (글씨·로고·워터마크 확인). 잠시 뒤 새로고침하면 반영됩니다.</div>{% endif %}
@@ -103,6 +104,7 @@
     <div><span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
     <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
+  {% if p.status == 'approved' and sent is not none %}{% if p.id in sent %}<div class="muted">✅ GitHub로 보냄 — 예약 시간에 올라가요</div>{% else %}<div class="warn"><b>⚠ 아직 GitHub로 안 보냄</b> — 이대로는 올라가지 않아요. 위의 "승인한 것 GitHub로 보내기"를 눌러 주세요.</div>{% endif %}{% endif %}
   {% if editable and p.title_options %}<div class="muted" style="margin:4px 0">다른 제목 후보:
     {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" style="padding:2px 8px;font-size:13px">{{ t|replace('**', '') }}</button></form> {% endfor %}</div>{% endif %}
   {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
@@ -142,7 +144,7 @@
     <form method="post" action="/post/{{ p.id }}/approve" class="row">
       <input type="datetime-local" name="scheduled_at" style="width:auto" title="비워 두면 다음 빈 시간으로 예약">
       {% if p.warnings %}<label><input type="checkbox" name="confirm_warnings" value="1" style="width:auto"> 경고를 확인했습니다</label>{% endif %}
-      <button>승인</button>
+      <button onclick="this.textContent='승인하고 보내는 중...'">승인</button>
     </form>
     {% elif p.status == 'approved' %}
     <form method="post" action="/post/{{ p.id }}/unapprove"><button class="secondary">승인 취소</button></form>
@@ -151,9 +153,9 @@
     {% endif %}
     {% if editable %}
     <form method="post" action="/post/{{ p.id }}/format"><input type="hidden" name="format" value="{{ 'carousel' if p.format == 'single' else 'single' }}"><button class="secondary">{{ '카드뉴스로 바꾸기' if p.format == 'single' else '1장으로 바꾸기' }}</button></form>
-    <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="regen"><button class="secondary">배경 바꾸기</button></form>
+    {% if not (p.is_photo_post and p.cover_photo) %}<form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="regen"><button class="secondary">배경 바꾸기</button></form>
     <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="template"><button class="secondary">기본 배경</button></form>
-    {% if p.background %}<form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="exclude"><button class="secondary">이 배경 빼기</button></form>{% endif %}
+    {% if p.background %}<form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="exclude"><button class="secondary">이 배경 빼기</button></form>{% endif %}{% endif %}
     <form method="post" action="/post/{{ p.id }}/reject" onsubmit="return confirm('이 게시물을 버릴까요?')"><button class="bad">버리기</button></form>
     {% endif %}
   </div>

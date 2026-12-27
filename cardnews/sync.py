@@ -11,9 +11,11 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 CLOUD_OWNED = ("publishing", "published")
+_GIT_LOCK = threading.Lock()  # 보내기와 결과 받기가 동시에 git을 쓰지 않게 한다
 
 
 class SyncError(Exception):
@@ -106,27 +108,44 @@ def pull_statuses(settings, store) -> int:
     pdir = Path(settings.publish_dir)
     if not pdir.exists():
         return 0
-    changed = 0
-    for pj in pdir.glob("*/post.json"):
-        data = _read_json(pj)
-        if not data or data.get("status") not in ("publishing", "published", "failed"):
-            continue
+    return sum(_apply_result(_read_json(pj), store) for pj in pdir.glob("*/post.json"))
+
+
+def _apply_result(data: dict | None, store) -> bool:
+    """클라우드의 게시 결과 하나를 내 목록에 반영한다. 바뀌었으면 True."""
+    if not data or data.get("status") not in ("publishing", "published", "failed"):
+        return False
+    with store.lock:
         try:
             post = store.get(data["id"])
         except KeyError:
-            continue
+            return False
         if data["status"] == "failed" and (post.status not in ("approved", "publishing")
                                            or data.get("attempt", 0) < post.attempts):
-            continue  # 사용자가 이미 고치거나 버렸거나 다시 승인했다
+            return False  # 사용자가 이미 고치거나 버렸거나 다시 승인했다
         new = (data["status"], data.get("media_id"), data.get("error"))
-        if (post.status, post.media_id, post.error) != new:
-            post.status, post.media_id, post.error = new
-            store.update(post)
-            changed += 1
-    return changed
+        if (post.status, post.media_id, post.error) == new:
+            return False
+        post.status, post.media_id, post.error = new
+        store.update(post)
+    return True
+
+
+def refresh_statuses(repo_dir: Path, store) -> int:
+    """GitHub에서 게시 결과만 받아 반영한다. 작업 폴더의 파일은 건드리지 않고, 아무것도 보내지 않는다."""
+    repo = Path(repo_dir)
+    with _GIT_LOCK:
+        _git(repo, "fetch", "-q")
+        remote = read_remote_post_jsons(repo, [p.id for p in store.list()])
+    return sum(_apply_result(data, store) for data in (remote or {}).values())
 
 
 def sync_all(repo_dir: Path, settings, store) -> str:
+    with _GIT_LOCK:
+        return _sync_all(repo_dir, settings, store)
+
+
+def _sync_all(repo_dir: Path, settings, store) -> str:
     repo = Path(repo_dir)
     _pull(repo)
     updated = pull_statuses(settings, store)
