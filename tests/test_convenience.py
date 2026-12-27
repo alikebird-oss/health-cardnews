@@ -118,3 +118,14 @@ def test_second_start_stops_with_a_message(monkeypatch, capsys):
         webapp.main()
     assert "이미 켜져 있어요" in capsys.readouterr().out
     assert not webapp.already_running(webapp.PORT)  # 닫히면 다시 켤 수 있다
+
+
+def test_cover_photo_rules_allow_people_for_body_topics():
+    from cardnews import imagegen, writer
+    from pathlib import Path
+    rule = next(x for x in Path(writer.__file__).read_text(encoding="utf-8").splitlines() if x.startswith("- cover_photo_prompt"))
+    for text in (rule, imagegen.PHOTO_SUFFIX):
+        assert "사람 얼굴은 넣지 마" not in text and "사람 얼굴 없음" not in text
+        assert "로고" in text
+    assert "표정" in rule and "유명인" in rule and "의사" in rule and "음식" in rule
+    assert "유명인" in imagegen.PHOTO_SUFFIX and "여백" in imagegen.PHOTO_SUFFIX
