@@ -24,6 +24,15 @@
   label { font-size:14px; color:var(--muted); }
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
   .muted { color:var(--muted); font-size:14px; }
+  .flashes { position:sticky; top:64px; z-index:4; }
+  .flashes > div { cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,.08); }
+  .card { scroll-margin-top:140px; }
+  button:disabled { opacity:.6; cursor:default; }
+  .thumbs img { cursor:zoom-in; }
+  #busy { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#222; color:#fff; padding:12px 22px; border-radius:24px; z-index:20; }
+  #viewer { border:0; padding:0; background:transparent; max-width:none; max-height:none; margin:auto; text-align:center; color:#fff; }
+  #viewer::backdrop { background:rgba(0,0,0,.85); }
+  #viewer img { height:min(84vh, 112vw); max-width:96vw; object-fit:contain; border-radius:8px; display:block; margin:0 auto 10px; }
 </style>
 </head>
 <body>
@@ -32,8 +41,55 @@
   <nav><a href="/">오늘 작업</a>{% block nav %}{% endblock %}<a href="/wizard">연결 설정</a><a href="/setup">상태 점검</a></nav>
 </header>
 <main>
-  {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="{{ 'danger' if '⚠' in m else 'flash' }}">{{ m }}</div>{% endfor %}{% endwith %}
+  {% with msgs = get_flashed_messages() %}<div class="flashes" title="누르면 사라져요" onclick="event.target.remove()">{% for m in msgs %}<div class="{{ 'danger' if '⚠' in m else 'flash' }}">{{ m }}</div>{% endfor %}</div>{% endwith %}
   {% block content %}{% endblock %}
 </main>
+<div id="busy" role="status" hidden></div>
+<dialog id="viewer" aria-label="카드 크게 보기"><img alt=""><button type="button" class="secondary" data-go="-1">◀ 이전</button> <span></span> <button type="button" class="secondary" data-go="1">다음 ▶</button> <button type="button" data-go="0">닫기</button></dialog>
+<script>
+(() => {
+  // 저장 안 한 수정이 있는데 다른 버튼을 누르면 먼저 묻는다
+  const dirty = new Set();
+  document.addEventListener("input", (e) => { const f = e.target.closest(".edit-form"); if (f) dirty.add(f); });
+  document.addEventListener("submit", (e) => {
+    if (e.defaultPrevented) return;
+    const form = e.target;
+    if ([...dirty].some((f) => f !== form) && !confirm("저장하지 않은 수정이 있어요. 이대로 하면 수정한 내용이 사라져요. 계속할까요?")) {
+      e.preventDefault();
+      return;
+    }
+    // 처리하는 동안 기다리라고 알리고, 두 번 눌리지 않게 막는다
+    const text = e.submitter?.dataset.busy || "처리하는 중...";
+    setTimeout(() => {
+      document.querySelectorAll("form button").forEach((b) => { b.disabled = true; });
+      if (e.submitter?.dataset.busy) e.submitter.textContent = text;
+      const bar = document.getElementById("busy");
+      bar.textContent = "⏳ " + text;
+      bar.hidden = false;
+    }, 0);
+  });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+
+  // 카드 그림을 누르면 크게 본다
+  const box = document.getElementById("viewer"), big = box.querySelector("img"), label = box.querySelector("span");
+  let list = [], at = 0;
+  const show = (i) => {
+    at = (i + list.length) % list.length;
+    big.src = list[at].src;
+    label.textContent = `${at + 1} / ${list.length}`;
+  };
+  document.addEventListener("click", (e) => {
+    const img = e.target.closest(".thumbs img");
+    if (img) { list = [...img.closest(".thumbs").querySelectorAll("img")]; show(list.indexOf(img)); box.showModal(); return; }
+    const go = e.target.closest("#viewer [data-go]");
+    if (go && go.dataset.go !== "0") show(at + Number(go.dataset.go));
+    else if (go || e.target === box) box.close();
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") show(at - 1);
+    if (e.key === "ArrowRight") show(at + 1);
+  });
+})();
+</script>
 </body>
 </html>

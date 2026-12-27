@@ -37,8 +37,8 @@ def test_run_checks_all_ok_with_fakes():
 
 def test_run_checks_flags_small_pool_missing_repo_and_expiring_token():
     r = by_name(run_checks(Settings(), env={}, which=lambda n: f"C:/bin/{n}.exe", runner=ok_runner, now=NOW,
-                           pool_size=3, token_info=TokenInfo(NOW, NOW + timedelta(days=5))))
-    assert not r["배경 풀"].ok and "3" in r["배경 풀"].hint
+                           pool_size=2, token_info=TokenInfo(NOW, NOW + timedelta(days=5))))
+    assert not r["배경 풀"].ok and "2장" in r["배경 풀"].hint
     assert not r["GitHub 저장소"].ok
     assert not r["인스타 토큰"].ok and "5" in r["인스타 토큰"].hint
 

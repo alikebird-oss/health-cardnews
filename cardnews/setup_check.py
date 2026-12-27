@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .tokens import WARN_DAYS, TokenInfo, days_left
 
-MIN_POOL = 10
+MIN_POOL = 3  # 표지는 AI가 그린다. 배경은 AI가 못 그렸을 때 쓰는 예비용이다
 
 
 @dataclass

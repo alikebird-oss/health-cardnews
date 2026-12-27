@@ -123,7 +123,7 @@ def test_trend_store_dedupes_by_media_id(tmp_path):
 
 def test_ranking_prefers_engagement_per_hour_and_hidden_likes_use_comments(tmp_path):
     st = TrendStore(tmp_path / "trends.json")
-    st.merge([TrendItem.from_api(media("old_big", likes=1000, hours_ago=200), "@a"),
+    st.merge([TrendItem.from_api(media("old_big", likes=1000, hours_ago=160), "@a"),
               TrendItem.from_api(media("fresh", likes=300, hours_ago=3), "@a"),
               TrendItem.from_api(media("hidden", likes=None, comments=20, hours_ago=3), "@b"),
               TrendItem.from_api(media("ancient", likes=99999, hours_ago=24 * 40), "@c")])

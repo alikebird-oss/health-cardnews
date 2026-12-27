@@ -82,19 +82,24 @@ def _cut_points(lines: list[str]) -> set[int]:
 
 
 def cover_title_lines(plain: str, marks: set[int], font_path: str, max_w: int, max_h: int):
-    """표지 제목 줄 나누기: (줄들, 글꼴). 노란 강조는 한 줄에 두되, 그러려면 글자를 조금(16pt까지) 줄인다."""
+    """표지 제목 줄 나누기: (줄들, 글꼴). 노란 강조는 한 줄에 둔다.
+
+    그러려고 글자를 조금(16pt까지) 줄이고, 그래도 안 되면 한 줄을 더 쓴다."""
     lines, f = fit_text(plain, font_path, max_w, max_h, 96, 60)
     gaps = _mark_gaps(plain, marks)
     if gaps and len(lines) > 1:
-        best = None
-        for size in range(f.size, max(f.size - 16, 60) - 1, -4):
-            font = _font(font_path, size)
-            b, cost = _balance(plain, font, max_w, len(lines), nobreak=gaps)
-            cost += (f.size - size) * 0.02  # 글자를 줄일수록 조금씩 손해
-            if len(b) == len(lines) and not (_cut_points(b) & gaps) and (best is None or cost < best[0]):
-                best = (cost, b, font)
-        if best:
-            return best[1], best[2]
+        for n in (len(lines), len(lines) + 1):
+            best = None
+            for size in range(f.size, max(f.size - 16, 60) - 1, -4):
+                if n * size * LINE > max_h:
+                    continue
+                font = _font(font_path, size)
+                b, cost = _balance(plain, font, max_w, n, nobreak=gaps)
+                cost += (f.size - size) * 0.02  # 글자를 줄일수록 조금씩 손해
+                if len(b) == n and not (_cut_points(b) & gaps) and (best is None or cost < best[0]):
+                    best = (cost, b, font)
+            if best:
+                return best[1], best[2]
     balanced = balance_lines(plain, f, max_w, len(lines), nobreak=gaps)
     if len(balanced) == len(lines):  # 균형 나눔이 들어갈 때만 바꾼다
         lines = balanced

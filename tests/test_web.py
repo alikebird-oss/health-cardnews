@@ -153,9 +153,9 @@ def test_background_template_uses_no_pool_image(ctx, tmp_path):
     assert deps.store.get("p1").background is None
 
 
-def test_index_shows_pool_refill_notice_when_pool_below_10(ctx):
+def test_index_shows_pool_refill_notice_when_pool_is_nearly_empty(ctx):
     _, c = ctx
-    assert "배경 풀 보충 필요" in c.get("/").get_data(as_text=True)
+    assert "예비 배경이 부족해요" in c.get("/").get_data(as_text=True)
 
 
 def test_image_route_serves_jpeg(ctx):
@@ -369,7 +369,7 @@ def test_trends_section_shows_candidates_and_setup_hint(ctx, tmp_path):
     store, item = _trend_ctx(deps, tmp_path)
     deps.discovery_factory = lambda: None
     html = c.get("/").get_data(as_text=True)
-    assert "오늘의 인기 게시물 후보" in html and "검색 연결" in html
+    assert "인기 게시물 후보 (최근 7일)" in html and "검색 연결" in html
     store.merge([item])
     html = c.get("/").get_data(as_text=True)
     assert "@health_kr" in html and "1,200" in html and "https://instagram.com/p/m1" in html

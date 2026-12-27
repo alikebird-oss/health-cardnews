@@ -25,7 +25,7 @@ MEDIA_FIELDS = "id,caption,like_count,comments_count,media_type,media_url,thumbn
 HASHTAG_FIELDS = "id,caption,like_count,comments_count,media_type,media_url,permalink,timestamp"
 HASHTAG_LIMIT = 30
 HASHTAG_WINDOW = timedelta(days=7)
-MAX_AGE = timedelta(days=30)
+MAX_AGE = timedelta(days=7)
 _USERNAME = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 
 

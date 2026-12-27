@@ -22,9 +22,9 @@ from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make
                         pipeline_status)
 from ..renderer import render
 from ..safety import DISCLAIMER, run_safety
+from ..setup_check import MIN_POOL
 from . import setup_routes, wizard_routes
 
-POOL_LOW = 10
 ACTIVE = ("approved", "publishing", "published")
 REFRESH_EVERY = 60  # 초. 화면을 열 때 게시 결과를 다시 물어보는 최소 간격
 
@@ -234,6 +234,7 @@ def create_app(deps: Deps) -> Flask:
             "approved": [p for p in posts if p.status in ("approved", "publishing")],
             "failed": [p for p in posts if p.status == "failed"],
             "published": [p for p in posts if p.status == "published"][-10:],
+            "rejected": sorted((p for p in posts if p.status == "rejected"), key=lambda p: p.created_at, reverse=True),
         }
         tr = deps.tracker.get()
         status = pipeline_status(deps.store, deps.tracker)
@@ -286,7 +287,7 @@ def create_app(deps: Deps) -> Flask:
         extra.setdefault("hashtag_enabled", deps.settings.hashtag_search_enabled)
         extra.setdefault("ref_dir", str(ref_dir()))
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
-                               pool_low=pool_size < POOL_LOW, pool_dir=str(deps.settings.pool_dir),
+                               pool_low=pool_size < MIN_POOL, pool_dir=str(deps.settings.pool_dir),
                                flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER,
                                photo_progress=photo_progress, **extra)
 
@@ -314,12 +315,8 @@ def create_app(deps: Deps) -> Flask:
         except KeyError:
             abort(404)
 
-    @app.post("/post/<pid>/edit")
-    def edit(pid):
-        post = get_post(pid)
-        if post.status not in ("draft", "approved", "failed"):
-            raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
-        was = post.status
+    def apply_form(post) -> None:
+        """글 고치기 칸에 적힌 내용을 게시물에 옮긴다. 화면에 없던 칸은 그대로 둔다."""
         new_title = request.form.get("title", post.title).strip()
         if new_title != post.title and new_title in post.title_options:  # 후보 제목을 고르면 서로 맞바꾼다
             post.title_options = [post.title if t == new_title else t for t in post.title_options]
@@ -335,6 +332,14 @@ def create_app(deps: Deps) -> Flask:
             post.points = points
         post.cards = [replace(c, heading=f.get(f"heading_{i}", c.heading).strip(),
                               body=f.get(f"body_{i}", c.body).strip()) for i, c in enumerate(post.cards)]
+
+    @app.post("/post/<pid>/edit")
+    def edit(pid):
+        post = get_post(pid)
+        if post.status not in ("draft", "approved", "failed"):
+            raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
+        was = post.status
+        apply_form(post)
         try:
             chain = deps.chain_factory()
         except AllEnginesFailed:
@@ -376,6 +381,7 @@ def create_app(deps: Deps) -> Flask:
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
         was = post.status
+        apply_form(post)  # 저장을 누르지 않고 적어 둔 내용도 지킨다
         try:
             chain = deps.chain_factory()
         except AllEnginesFailed:
@@ -383,7 +389,7 @@ def create_app(deps: Deps) -> Flask:
         try:
             ok, rounds = fix_post(chain, post, extra_check=reference_warnings)
         except AllEnginesFailed:
-            raise UserError("AI가 응답하지 않아 고치지 못했습니다. 잠시 뒤 다시 눌러 주세요.")
+            return save_edited(post, was, "⚠ AI가 응답하지 않아 경고를 고치지 못했습니다. 직접 적은 내용은 저장했습니다. 잠시 뒤 다시 눌러 주세요.")
         if ok:
             msg = "경고를 모두 고쳤습니다. 고친 글을 읽어 보고 승인해 주세요."
         else:
@@ -429,9 +435,20 @@ def create_app(deps: Deps) -> Flask:
             deps.store.transition(pid, "rejected")
         except InvalidTransition as e:
             raise UserError(str(e))
-        flash("삭제(보관)했습니다.")
+        flash("버렸습니다. 맨 아래 '버린 글'에서 되돌릴 수 있습니다.")
         withdraw(was)
         return redirect(url_for("index"))
+
+    @app.post("/post/<pid>/restore")
+    def restore(pid):
+        post = get_post(pid)
+        if post.status != "rejected":
+            raise UserError("버린 글만 되돌릴 수 있습니다")
+        post.status, post.scheduled_at = "draft", None
+        deps.store.update(post)
+        queue_photos(post)  # 사진을 만들기 전에 버렸던 글이면 이어서 만든다
+        flash("초안으로 되돌렸습니다.")
+        return redirect(url_for("index") + f"#post-{pid}")
 
     @app.post("/post/<pid>/retry")
     def retry(pid):
@@ -648,6 +665,16 @@ def create_app(deps: Deps) -> Flask:
         deps.trend_store.mark_used(media_id)
         flash(f"{item.source}의 인기 게시물을 참고해 새 초안을 만들었습니다: 「{post.title.replace("**", "")}」")
         return redirect(url_for("index") + f"#post-{post.id}")
+
+    @app.post("/trends/<media_id>/hide")
+    def trends_hide(media_id):
+        try:
+            deps.trend_store.get(media_id)
+        except KeyError:
+            abort(404)
+        deps.trend_store.mark_used(media_id)
+        flash("후보에서 뺐습니다.")
+        return redirect(url_for("index") + "#trends")
 
     @app.post("/trends/settings")
     def trends_settings():
