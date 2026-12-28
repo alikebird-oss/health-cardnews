@@ -30,7 +30,8 @@
   button:disabled { opacity:.6; cursor:default; }
   .thumbs img { cursor:zoom-in; }
   .pick { width:22px; height:22px; margin:0 10px 0 0; vertical-align:middle; cursor:pointer; accent-color:#2e7d5b; }
-  #bulk:not([hidden]) { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center; background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px 18px; box-shadow:0 4px 20px rgba(0,0,0,.25); z-index:10; }
+  #bulk-bars { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); display:flex; flex-direction:column; gap:10px; z-index:10; }
+  .bulk:not([hidden]) { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center; background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px 18px; box-shadow:0 4px 20px rgba(0,0,0,.25); }
   #busy { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#222; color:#fff; padding:12px 22px; border-radius:24px; z-index:20; }
   #viewer { border:0; padding:0; background:transparent; max-width:none; max-height:none; margin:auto; text-align:center; color:#fff; }
   #viewer::backdrop { background:rgba(0,0,0,.85); }

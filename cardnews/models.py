@@ -59,6 +59,7 @@ class Post:
     photos_state: str = ""  # "" / "pending" / "running" / "done"
     points: list[str] = field(default_factory=list)  # 사진형 글 카드 문장(**핵심어** 표시)
     title_options: list[str] = field(default_factory=list)  # 고르지 않은 제목 후보
+    hidden: bool = False  # 올라간 글을 사용자가 화면에서 치웠는지
 
     @property
     def is_photo_post(self) -> bool:

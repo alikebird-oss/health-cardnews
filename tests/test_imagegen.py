@@ -2,6 +2,8 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
+from PIL import Image
+
 from cardnews.backgrounds import BackgroundPool
 from cardnews.config import Settings
 from cardnews.imagegen import (PhotoUsage, find_agy, find_codex, generate_photo, generate_photo_agy,
@@ -52,7 +54,7 @@ def test_generate_photo_success(tmp_path):
     cmd, inp, cwd = r.calls[0]
     assert cmd[1:] == ["exec", "--skip-git-repo-check", "-s", "workspace-write", "-"]
     assert inp.startswith("$imagegen 브로콜리") and "slot_01.png" in inp
-    assert Path(cwd) == tmp_path
+    assert Path(cwd).parent == tmp_path and out.exists()
 
 
 def test_generate_photo_timeout_returns_false(tmp_path):
@@ -91,6 +93,21 @@ def test_generate_photo_does_not_count_the_old_image_as_new(tmp_path):
     for mode in ("timeout", "none"):
         assert generate_photo("x", out, "codex", 1, runner=FakeRunner(mode)) is False
         assert out.read_bytes() == before
+
+
+def test_redraw_replaces_the_old_photo_even_if_codex_never_overwrites(tmp_path):
+    """codex는 같은 이름이 있으면 slot_00-v2.png처럼 다른 이름으로 저장하기도 한다."""
+    out = tmp_path / "slot_00.png"
+    make_image(out, size=(400, 500))
+
+    def run(cmd, input=None, cwd=None, **kw):
+        f = Path(cwd) / input.split("현재 폴더에 ")[1].split(" 로 저장")[0]
+        make_image(f.with_name("slot_00-v2.png") if f.exists() else f, size=(800, 1000))
+
+    assert generate_photo("x", out, "codex", 1, runner=run) is True
+    with Image.open(out) as im:
+        assert im.size == (800, 1000)
+    assert [f.name for f in tmp_path.iterdir()] == ["slot_00.png"]  # 임시 폴더를 남기지 않는다
 
 
 def test_generate_photo_missing_file_returns_false(tmp_path):

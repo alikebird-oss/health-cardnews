@@ -52,16 +52,16 @@
 {% macro post_card(p, editable=True) %}
 <div class="card" id="post-{{ p.id }}">
   <div class="post-head">
-    <div>{% if p.status in ('draft', 'failed') %}<input type="checkbox" class="pick" form="bulk" name="ids" value="{{ p.id }}" aria-label="이 글 고르기" autocomplete="off">{% endif %}<span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
+    <div>{% if p.status in ('draft', 'failed', 'published') %}<input type="checkbox" class="pick" form="{{ 'bulk-hide' if p.status == 'published' else 'bulk' }}" name="ids" value="{{ p.id }}" aria-label="이 글 고르기" autocomplete="off">{% endif %}<span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
     <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
   {% if p.status == 'approved' and sent is not none %}{% if p.id in sent %}<div class="muted">✅ GitHub로 보냄 — 예약 시간에 올라가요</div>{% else %}<div class="warn"><b>⚠ 아직 GitHub로 안 보냄</b> — 이대로는 올라가지 않아요. 위의 "승인한 것 GitHub로 보내기"를 눌러 주세요.</div>{% endif %}{% endif %}
   {% if editable and p.title_options %}<div class="muted" style="margin:4px 0">다른 제목 후보:
     {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" data-busy="바꾸고 점검하는 중..." style="padding:2px 8px;font-size:13px">{{ t|replace('**', '') }}</button></form> {% endfor %}</div>{% endif %}
-  {% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}
+  <div id="warn-{{ p.id }}">{% for w in p.warnings %}<div class="warn">⚠ {{ w }}</div>{% endfor %}</div>
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
-  {% if p.is_photo_post %}
-    {% if p.photos_state in ('pending', 'running') %}<div class="muted">📷 표지 사진 만드는 중 — 1분쯤 걸려요. 끝나면 새로고침하세요.</div>
+  {% if p.is_photo_post %}<div id="photo-{{ p.id }}"{% if p.photos_state in ('pending', 'running') %} data-wait="photo-{{ p.id }}"{% endif %}>
+    {% if p.photos_state in ('pending', 'running') %}<div class="muted">📷 표지 사진 만드는 중 — 1~2분 걸려요. 다 되면 저절로 바뀌어요.</div>
     {% elif p.photos_state == 'done' %}<div class="muted">📷 사진 완료</div>{% endif %}
     <div class="thumbs">{% for f in p.image_files %}<div style="display:inline-block;vertical-align:top;text-align:center">
       <img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">
@@ -69,7 +69,15 @@
       {% if loop.index == 1 and p.cover_photo_source == 'antigravity' %}<div class="muted">앤티그래비티 사진</div>{% endif %}
       {% if editable and loop.index == 1 %}<form method="post" action="/post/{{ p.id }}/photo/1"><button class="secondary" style="padding:2px 8px;font-size:12px">다시 만들기</button></form>{% endif %}
     </div>{% endfor %}</div>
-  {% else %}
+    {% if editable and p.photos_state not in ('pending', 'running') %}<details><summary>사진 고치기</summary>
+      <form method="post" action="/post/{{ p.id }}/photo/1" class="edit-form">
+        <label>사진을 어떻게 바꿀까요?</label>
+        <textarea name="memo" rows="2" maxlength="300" required placeholder="예: 손만 씻는 게 아니라 욕조에서 목욕하고 나온 모습으로 바꿔 줘"></textarea>
+        <p class="muted">지금 사진 설명: {{ p.cover_photo_prompt }}</p>
+        <button data-busy="메모를 읽는 중... (10~30초)">메모대로 다시 그리기</button>
+      </form>
+    </details>{% endif %}
+  </div>{% else %}
   <div class="thumbs">{% for f in p.image_files %}<img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">{% endfor %}</div>
   {% endif %}
   {% if editable %}
@@ -90,7 +98,7 @@
     </form>
   </details>
   {% endif %}
-  <div class="row" style="margin-top:8px">
+  <div class="row" id="acts-{{ p.id }}" style="margin-top:8px">
     {% if p.status == 'draft' %}
     <form method="post" action="/post/{{ p.id }}/approve" class="row">
       <input type="datetime-local" name="scheduled_at" style="width:auto" title="비워 두면 다음 빈 시간으로 예약">
@@ -121,18 +129,18 @@
 <h2>예약됨 ({{ groups.approved|length }})</h2>
 {% for p in groups.approved %}{{ post_card(p, p.status == 'approved') }}{% else %}<p class="muted">예약된 게시물이 없습니다.</p>{% endfor %}
 
-<div class="card" id="trends">
+<div class="card" id="trends"{% if ego_running or searching %} data-wait="trends"{% endif %}>
   <div class="row" style="justify-content:space-between"><b>인기 게시물 후보 (최근 7일)</b>
     <div class="row">
       <form method="post" action="/trends/ego-search"><button class="secondary" {% if ego_running %}disabled{% endif %} data-busy="조사 시작...">{% if ego_running %}조사 중...{% else %}ego 브라우저로 조사{% endif %}</button></form>
       {% if search_ready %}<form method="post" action="/trends/search"><button class="secondary">공식 API로 검색</button></form>{% endif %}
     </div></div>
   <p class="muted">ego 브라우저에서 <b>조사 전용 계정</b>으로 인스타에 로그인되어 있어야 합니다(게시 계정 말고). 채널을 천천히 훑어서 5~10분 걸리고, 하루 한두 번만 쓰세요.</p>
-  {% if ego_running %}<p class="notice">ego 브라우저로 조사 중입니다. 끝나면 이 화면을 새로고침하세요.</p>{% endif %}
+  {% if ego_running %}<p class="notice">ego 브라우저로 조사 중입니다. 끝나면 여기에 저절로 나와요.</p>{% endif %}
   {% if not search_ready %}<p class="muted">공식 API 검색을 쓰려면 <a href="/wizard?step=search">연결 설정 → 검색 연결(선택)</a>이 필요합니다. (Meta 앱 검수가 필요할 수 있어요. ego 브라우저 조사는 이 연결 없이도 됩니다.)</p>{% endif %}
   {% if trend_error %}<p class="danger">최근 검색 문제: {{ trend_error }}{% if 'expired' in trend_error or 'token' in trend_error.lower() %} — <a href="/wizard?step=search">검색 연결에서 토큰을 다시 넣어 주세요</a>{% endif %}</p>{% endif %}
   {% if fb_token_warning %}<p class="notice">{{ fb_token_warning }} <a href="/wizard?step=search">검색 연결에서 새 토큰 넣기</a></p>{% endif %}
-  {% if searching %}<p class="muted">백그라운드에서 검색 중입니다. 잠시 뒤 새로고침하세요.</p>{% endif %}
+  {% if searching %}<p class="muted">백그라운드에서 검색 중입니다. 끝나면 여기에 저절로 나와요.</p>{% endif %}
   {% if last_search %}<p class="muted">마지막 검색: {{ last_search.strftime('%m/%d %H:%M') }}</p>{% endif %}
   {% if trends %}<div class="row" style="align-items:stretch">{% for t in trends %}
     <form method="post" action="/trends/{{ t.id }}/create" class="card" style="margin:0;width:230px">
@@ -171,27 +179,75 @@
   {% else %}<p class="muted">아직 넣은 참고 게시물이 없습니다.</p>{% endif %}
 </div>
 
-{% if groups.published %}<h2>최근 올라간 게시물</h2>{% for p in groups.published %}{{ post_card(p, False) }}{% endfor %}{% endif %}
+{% if groups.published %}<h2>최근 올라간 게시물</h2><p class="muted">하루가 지나면 이 화면에서 저절로 사라져요. 먼저 지우려면 네모 칸을 체크하세요. 인스타그램에 올라간 글은 그대로 있어요.</p>
+{% for p in groups.published %}{{ post_card(p, False) }}{% endfor %}{% endif %}
 
-<form id="bulk" method="post" action="/posts/reject" hidden>
-  <b><span id="bulk-count">0</span>개 골랐어요</b>
-  <button type="button" class="secondary" id="bulk-all">모두 고르기</button>
-  <button type="button" class="secondary" id="bulk-none">고르기 취소</button>
-  <button class="bad" data-busy="버리는 중...">고른 글 버리기</button>
+{% macro bulk_bar(id, action, button, busy, question) %}
+<form id="{{ id }}" class="bulk" method="post" action="{{ action }}" data-question="{{ question }}" hidden>
+  <b><span class="bulk-count">0</span>개 골랐어요</b>
+  <button type="button" class="secondary bulk-all">모두 고르기</button>
+  <button type="button" class="secondary bulk-none">고르기 취소</button>
+  <button class="bad" data-busy="{{ busy }}">{{ button }}</button>
 </form>
+{% endmacro %}
+<div id="bulk-bars">
+{{ bulk_bar('bulk', '/posts/reject', '고른 글 버리기', '버리는 중...', "버릴까요? 나중에 '버린 글'에서 되돌릴 수 있어요.") }}
+{{ bulk_bar('bulk-hide', '/posts/hide', '고른 글 화면에서 지우기', '지우는 중...', '화면에서 지울까요? 인스타그램에 올라간 글은 그대로 있어요.') }}
+</div>
 <script>
-(() => {
-  const bar = document.getElementById("bulk"), picks = [...document.querySelectorAll(".pick")];
+// 초안·실패한 글(버리기)과 올라간 글(화면에서 지우기)은 막대가 따로라 섞이지 않는다
+document.querySelectorAll(".bulk").forEach((bar) => {
+  const picks = [...document.querySelectorAll(`.pick[form="${bar.id}"]`)];
   const count = () => picks.filter((x) => x.checked).length;
-  const update = () => { bar.hidden = !count(); document.getElementById("bulk-count").textContent = count(); };
+  const update = () => { bar.hidden = !count(); bar.querySelector(".bulk-count").textContent = count(); };
   const setAll = (on) => { picks.forEach((x) => { x.checked = on; }); update(); };
   picks.forEach((x) => x.addEventListener("change", update));
-  document.getElementById("bulk-all").onclick = () => setAll(true);
-  document.getElementById("bulk-none").onclick = () => setAll(false);
+  bar.querySelector(".bulk-all").onclick = () => setAll(true);
+  bar.querySelector(".bulk-none").onclick = () => setAll(false);
   bar.addEventListener("submit", (e) => {
-    if (!confirm(`고른 글 ${count()}개를 버릴까요? 나중에 '버린 글'에서 되돌릴 수 있어요.`)) e.preventDefault();
+    if (!confirm(`고른 글 ${count()}개를 ${bar.dataset.question}`)) e.preventDefault();
   });
   update();
+});
+</script>
+
+<script>
+(() => {
+  // 뒤에서 만들던 사진·조사가 끝나면 새로고침 없이 그 부분만 바꾼다(적고 있던 글은 그대로 둔다)
+  const waits = () => [...document.querySelectorAll("[data-wait]")];
+  const say = (text) => {
+    const bar = document.getElementById("busy");
+    if (!bar.hidden) return;
+    bar.textContent = text;
+    bar.hidden = false;
+    setTimeout(() => { if (bar.textContent === text) bar.hidden = true; }, 5000);
+  };
+  const check = async () => {
+    try {
+      const left = await (await fetch("/waiting")).json();
+      const done = waits().filter((x) => !left.includes(x.dataset.wait));
+      if (done.length) {
+        const page = new DOMParser().parseFromString(await (await fetch("/")).text(), "text/html");
+        const swap = (id) => {
+          const old = document.getElementById(id), now = page.getElementById(id);
+          if (old && now) old.replaceWith(document.importNode(now, true));
+        };
+        for (const x of done) {
+          const id = x.id, post = id.replace("photo-", ""), warn = "warn-" + post;
+          page.querySelectorAll(`[id="${id}"] .thumbs img`).forEach((i) => { i.setAttribute("src", i.getAttribute("src") + "?t=" + Date.now()); });
+          x.removeAttribute("data-wait");
+          swap(id);
+          if (id !== "trends" && document.getElementById(warn)?.innerHTML !== page.getElementById(warn)?.innerHTML) {
+            swap(warn);
+            swap("acts-" + post);  // 경고가 생기면 승인 칸에 확인 표시도 필요하다
+          }
+        }
+        say(done.some((x) => x.id !== "trends") ? "✅ 새 사진이 나왔어요" : "✅ 조사가 끝났어요");
+      }
+    } catch { /* 인터넷이나 프로그램이 잠깐 끊겨도 다음에 다시 묻는다 */ }
+    if (waits().length) setTimeout(check, 4000);
+  };
+  if (waits().length) setTimeout(check, 4000);
 })();
 </script>
 

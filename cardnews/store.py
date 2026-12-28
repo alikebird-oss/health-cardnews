@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 from .models import Post, check_transition
@@ -13,10 +14,21 @@ class StoreError(Exception):
     pass
 
 
+def _replace(tmp: Path, path: Path, tries: int = 40) -> None:
+    """Windows는 다른 프로그램(백신 등)이 읽는 중인 파일을 못 바꾸게 막는다. 잠깐씩 기다리며 다시 해 본다(약 2초)."""
+    for left in range(tries, 0, -1):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if left == 1:
+                raise
+            time.sleep(0.05)
+
+
 class Store:
     def __init__(self, path: Path):
         self.path = Path(path)
-        self.lock = threading.RLock()  # 사진 작업자 스레드와 화면 요청이 동시에 쓰지 않게
+        self.lock = threading.RLock()  # 사진 작업자 스레드와 화면 요청이 동시에 읽고 쓰지 않게
 
     def _load(self) -> dict[str, dict]:
         if not self.path.exists():
@@ -31,7 +43,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps(list(posts.values()), ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        _replace(tmp, self.path)
 
     def add(self, post: Post) -> None:
         with self.lock:
@@ -42,7 +54,8 @@ class Store:
             self._save(posts)
 
     def get(self, id: str) -> Post:
-        posts = self._load()
+        with self.lock:
+            posts = self._load()
         if id not in posts:
             raise KeyError(id)
         return Post.from_dict(posts[id])
@@ -56,7 +69,9 @@ class Store:
             self._save(posts)
 
     def list(self, status: str | None = None) -> list[Post]:
-        return [Post.from_dict(d) for d in self._load().values()
+        with self.lock:
+            posts = self._load()
+        return [Post.from_dict(d) for d in posts.values()
                 if status is None or d["status"] == status]
 
     def transition(self, id: str, new_status: str) -> Post:

@@ -129,3 +129,30 @@ def test_cover_photo_rules_allow_people_for_body_topics():
         assert "로고" in text
     assert "표정" in rule and "유명인" in rule and "의사" in rule and "음식" in rule
     assert "유명인" in imagegen.PHOTO_SUFFIX and "15%" in imagegen.PHOTO_SUFFIX and "크게" in imagegen.PHOTO_SUFFIX
+
+
+def test_published_posts_leave_the_screen_after_a_day_but_stay_in_the_record(ctx):
+    deps, c = ctx
+    add_post(deps, pid="old", status="published", scheduled_at=(NOW - timedelta(hours=25)).isoformat())
+    add_post(deps, pid="new", status="published", scheduled_at=(NOW - timedelta(hours=23)).isoformat())
+    html = c.get("/").get_data(as_text=True)
+    assert 'id="post-new"' in html and 'id="post-old"' not in html
+    assert deps.store.get("old").status == "published"
+
+
+def test_published_posts_can_be_removed_from_the_screen_by_hand(ctx):
+    deps, c = ctx
+    at = (NOW - timedelta(hours=1)).isoformat()
+    for pid in "abc":
+        add_post(deps, pid=pid, status="published", scheduled_at=at)
+    add_post(deps, pid="d", status="draft")
+    html = c.get("/").get_data(as_text=True)
+    assert html.count('form="bulk-hide" name="ids"') == 3 and html.count('form="bulk" name="ids"') == 1
+    # 초안이 섞여 와도 올라간 글만 치운다
+    r = c.post("/posts/hide", data={"ids": ["a", "d"]}, follow_redirects=True).get_data(as_text=True)
+    assert "1개를 화면에서 지웠습니다" in r
+    assert 'id="post-a"' not in r and all(f'id="post-{x}"' in r for x in "bcd")
+    assert deps.store.get("a").status == "published" and not deps.store.get("d").hidden
+    r = c.post("/posts/hide", data={"ids": ["b", "c"]}, follow_redirects=True).get_data(as_text=True)
+    assert "최근 올라간 게시물" not in r
+    assert c.post("/posts/hide").status_code == 400

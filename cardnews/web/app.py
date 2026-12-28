@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from flask import Flask, abort, flash, redirect, render_template, request, send_file, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from ..engines import AllEnginesFailed
 from ..models import Card, InvalidTransition
@@ -27,6 +27,7 @@ from ..setup_check import MIN_POOL
 from . import setup_routes, wizard_routes
 
 ACTIVE = ("approved", "publishing", "published")
+PUBLISHED_SHOWN = timedelta(days=1)  # 올라간 글은 하루만 화면에 보인다(기록은 그대로 남는다)
 PORT = 5000
 REFRESH_EVERY = 60  # 초. 화면을 열 때 게시 결과를 다시 물어보는 최소 간격
 
@@ -227,6 +228,11 @@ def create_app(deps: Deps) -> Flask:
     def user_error(e):
         return render_template("message.html", message=str(e)), 400
 
+    def just_published(post) -> bool:
+        if post.hidden:
+            return False
+        return not post.scheduled_at or deps.now() - datetime.fromisoformat(post.scheduled_at) < PUBLISHED_SHOWN
+
     @app.get("/")
     def index():
         refresh_cloud()
@@ -235,7 +241,7 @@ def create_app(deps: Deps) -> Flask:
             "draft": [p for p in posts if p.status == "draft"],
             "approved": [p for p in posts if p.status in ("approved", "publishing")],
             "failed": [p for p in posts if p.status == "failed"],
-            "published": [p for p in posts if p.status == "published"][-10:],
+            "published": [p for p in posts if p.status == "published" and just_published(p)][-10:],
             "rejected": sorted((p for p in posts if p.status == "rejected"), key=lambda p: p.created_at, reverse=True),
         }
         tr = deps.tracker.get()
@@ -455,6 +461,21 @@ def create_app(deps: Deps) -> Flask:
         flash(f"{count}개를 버렸습니다. 맨 아래 '버린 글'에서 되돌릴 수 있습니다.")
         return redirect(url_for("index"))
 
+    @app.post("/posts/hide")
+    def hide_published():
+        """올라간 글을 화면에서만 치운다. 인스타그램의 글과 올린 기록은 그대로 둔다."""
+        ids, count = set(request.form.getlist("ids")), 0
+        with deps.store.lock:
+            for post in deps.store.list():
+                if post.id in ids and post.status == "published" and not post.hidden:
+                    post.hidden = True
+                    deps.store.update(post)
+                    count += 1
+        if not count:
+            raise UserError("화면에서 지울 글이 없습니다")
+        flash(f"{count}개를 화면에서 지웠습니다. 인스타그램에 올라간 글은 그대로 있습니다.")
+        return redirect(url_for("index"))
+
     @app.post("/post/<pid>/restore")
     def restore(pid):
         post = get_post(pid)
@@ -484,13 +505,27 @@ def create_app(deps: Deps) -> Flask:
             raise UserError("이미 올라가는 중이거나 올라간 게시물은 바꿀 수 없습니다")
         if n != 1:
             raise UserError("표지 사진만 다시 만들 수 있습니다")
+        if "memo" in request.form:
+            from ..photo_memo import MAX_MEMO, rewrite_photo_prompt
+            memo = request.form["memo"].strip()[:MAX_MEMO]
+            if not memo:
+                raise UserError("사진을 어떻게 바꿀지 적어 주세요")
+            try:
+                chain = deps.chain_factory()
+            except AllEnginesFailed:
+                chain = None
+            prompt = rewrite_photo_prompt(chain, post, memo)
+            post = get_post(pid)  # AI가 쓰는 동안 바뀐 글을 덮어쓰지 않게 다시 읽는다
+            if post.status not in ("draft", "approved", "failed"):
+                raise UserError("이미 올라가는 중이거나 올라간 게시물은 바꿀 수 없습니다")
+            post.cover_photo_prompt = prompt
         was = post.status
         post.cover_photo, post.cover_photo_source = "", ""
         post.photos_state = "pending"
         post.status, post.scheduled_at = "draft", None
         deps.store.update(post)
         deps.photo_worker.enqueue(pid)
-        flash("표지 사진을 다시 만들고 있습니다. 1분쯤 뒤 새로고침하세요.")
+        flash("표지 사진을 다시 만들고 있습니다. 1~2분 뒤 다 되면 화면에 저절로 나옵니다.")
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 
@@ -591,7 +626,7 @@ def create_app(deps: Deps) -> Flask:
     def trends_ego_search():
         from ..ego_runner import EgoError, find_ego, run_collect
         if ego_running.is_set():
-            flash("ego 브라우저 조사가 이미 진행 중입니다. 몇 분 뒤 새로고침하세요.")
+            flash("ego 브라우저 조사가 이미 진행 중입니다. 끝나면 화면에 저절로 나옵니다.")
         elif not deps.settings.competitors:
             flash("조사할 채널 아이디를 먼저 넣어 주세요.")
         elif not find_ego():
@@ -611,7 +646,7 @@ def create_app(deps: Deps) -> Flask:
                 finally:
                     ego_running.clear()
             threading.Thread(target=work, daemon=True).start()
-            flash("ego 브라우저로 조사를 시작했습니다. 채널을 천천히 훑기 때문에 5~10분 걸립니다. 끝나면 새로고침하세요.")
+            flash("ego 브라우저로 조사를 시작했습니다. 채널을 천천히 훑기 때문에 5~10분 걸립니다. 끝나면 화면에 저절로 나옵니다.")
         return redirect(url_for("index") + "#trends")
 
     def read_trend_post(item) -> tuple[str, str]:
@@ -715,6 +750,14 @@ def create_app(deps: Deps) -> Flask:
             except Exception as e:
                 flash(f"GitHub로 보내지 못했습니다: {e}")
         return redirect(url_for("index"))
+
+    @app.get("/waiting")
+    def waiting():
+        """아직 뒤에서 만들고 있는 것들. 화면이 몇 초마다 물어보고, 빠진 것은 새 내용으로 바꿔 끼운다."""
+        names = [f"photo-{p.id}" for p in deps.store.list() if p.photos_state in ("pending", "running")]
+        if ego_running.is_set() or searching.is_set():
+            names.append("trends")
+        return jsonify(names)
 
     @app.get("/images/<pid>/<int:n>")
     def image(pid, n):
