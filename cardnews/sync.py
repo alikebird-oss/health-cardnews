@@ -14,6 +14,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from .safety import tidy_caption
+
 CLOUD_OWNED = ("publishing", "published")
 _GIT_LOCK = threading.Lock()  # 보내기와 결과 받기가 동시에 git을 쓰지 않게 한다
 
@@ -59,7 +61,7 @@ def export_approved(post, settings) -> Path:
         shutil.copyfile(src, dest)
         version = hashlib.sha1(dest.read_bytes()).hexdigest()[:10]
         urls.append(f"{settings.image_url(post.id, n)}?v={version}")
-    caption = post.caption.rstrip()
+    caption = tidy_caption(post.caption)  # 예전에 만든 한 덩어리 캡션도 문단으로 나눠 올린다
     if post.hashtags:
         caption += "\n\n" + " ".join(post.hashtags)
     path = out / "post.json"

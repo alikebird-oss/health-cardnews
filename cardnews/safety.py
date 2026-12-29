@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 
+from .caption import paragraphs
 from .engines import AllEnginesFailed, EngineError
 from .models import Post, strip_bold
 
@@ -69,8 +70,16 @@ def ai_check(chain, post: Post) -> list[str]:
     return [MANUAL_REVIEW]
 
 
+def tidy_caption(caption: str) -> str:
+    """캡션을 문단으로 나눈다. 안전 문구가 있으면 맨 아래에 따로 둔다."""
+    base = paragraphs(caption.replace(DISCLAIMER, ""))
+    if DISCLAIMER not in caption:
+        return base
+    return f"{base}\n\n{DISCLAIMER}" if base else DISCLAIMER
+
+
 def apply_disclaimer(post: Post) -> Post:
-    base = post.caption.replace(DISCLAIMER, "").rstrip()
+    base = paragraphs(post.caption.replace(DISCLAIMER, ""))
     post.caption = f"{base}\n\n{DISCLAIMER}" if base else DISCLAIMER
     return post
 

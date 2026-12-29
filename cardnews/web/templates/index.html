@@ -94,7 +94,7 @@
         {% else %}{% for c in p.cards %}<input name="heading_{{ loop.index0 }}" value="{{ c.heading }}"><input name="body_{{ loop.index0 }}" value="{{ c.body }}">{% endfor %}{% endif %}
       </div>
       <label>캡션 (안전 문구는 자동으로 붙어요)</label>
-      <textarea name="caption" rows="5">{{ p.caption.replace(disclaimer, '').strip() }}</textarea>
+      <textarea name="caption" rows="12">{{ p.caption.replace(disclaimer, '')|paragraphs }}</textarea>
       <p class="muted">해시태그: {{ p.hashtags|join(' ') }}</p>
       <p class="muted">출처 후보: {{ p.sources|join(', ') }}</p>
       <button data-busy="저장하고 점검하는 중... (10~30초)">수정 저장</button>

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
+from ..caption import paragraphs
 from ..engines import AllEnginesFailed
 from ..imagegen import is_photo_warning
 from ..models import Card, InvalidTransition
@@ -78,6 +79,7 @@ def create_app(deps: Deps) -> Flask:
     app = Flask(__name__)
     app.secret_key = secrets.token_hex(16)
     app.jinja_env.tests["photo_warning"] = is_photo_warning
+    app.jinja_env.filters["paragraphs"] = paragraphs
     app.config["DEPS"] = deps
     tz = ZoneInfo(deps.settings.timezone)
     screening = threading.Event()
@@ -344,7 +346,7 @@ def create_app(deps: Deps) -> Flask:
         if new_title != post.title and new_title in post.title_options:  # 후보 제목을 고르면 서로 맞바꾼다
             post.title_options = [post.title if t == new_title else t for t in post.title_options]
         post.title = new_title
-        post.caption = request.form.get("caption", post.caption).replace(DISCLAIMER, "").strip()
+        post.caption = request.form.get("caption", post.caption).replace("\r\n", "\n").replace(DISCLAIMER, "").strip()
         f = request.form
         if post.is_photo_post and any(k.startswith("point_") for k in f):
             from ..writer import MAX_POINTS, MIN_POINTS
