@@ -24,7 +24,7 @@ from ..models import Card, InvalidTransition
 from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make_post_from_reference,
                         pipeline_status)
 from ..renderer import render
-from ..safety import DISCLAIMER, run_safety
+from ..safety import DISCLAIMER, run_safety, tidy_caption
 from ..setup_check import MIN_POOL
 from .text_fixer import TextFixer, text_warnings
 from . import setup_routes, wizard_routes
@@ -80,6 +80,7 @@ def create_app(deps: Deps) -> Flask:
     app.secret_key = secrets.token_hex(16)
     app.jinja_env.tests["photo_warning"] = is_photo_warning
     app.jinja_env.filters["paragraphs"] = paragraphs
+    app.jinja_env.filters["tidy_caption"] = tidy_caption
     app.config["DEPS"] = deps
     tz = ZoneInfo(deps.settings.timezone)
     screening = threading.Event()
