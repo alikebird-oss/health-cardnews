@@ -18,6 +18,7 @@ PAD = 64
 LINE = 1.45
 TITLE_LINE = 1.22   # 표지 제목은 줄 사이를 좁혀 한 덩어리로 보이게
 TITLE_STROKE = 0.5  # 사진 위에서 잘 보이게 아주 조금만 두껍게(더 키우면 '를', '글'의 속이 뭉개진다)
+TITLE_UP = 0.05  # 프로필 목록에서 인스타가 왼쪽 아래(높이 91.5%부터)에 얹는 조회수를 피해 제목을 올리는 비율
 BLUR, SHADE = 24, 175  # 흰 패널 없이 글씨를 올리므로 더 어둡게
 PANEL_TOP = 140   # 글 영역 위쪽(쪽번호 아래)
 INNER = 56        # 글 영역 안쪽 여백
@@ -154,7 +155,7 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     img = _photo(post, post.cover_photo, pool, settings, (W, H)).convert("RGBA")
     shade = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     sd = ImageDraw.Draw(shade)
-    top = int(H * 0.42)
+    top = int(H * 0.35)
     for yy in range(top, H):  # 위는 투명, 아래로 갈수록 어둡게
         sd.line([(0, yy), (W, yy)], fill=(0, 0, 0, int(170 * ((yy - top) / (H - top)) ** 0.8)))
     img = Image.alpha_composite(img, shade)
@@ -164,7 +165,7 @@ def _cover(post, pool, settings, total: int) -> Image.Image:
     plain, marks = _title_marks(post.title or post.topic)
     lines, f = cover_title_lines(plain, marks, bold, max_w, int(H * 0.30))
     step = int(f.size * TITLE_LINE)
-    y = H - PAD - len(lines) * step
+    y = H - PAD - int(H * TITLE_UP) - len(lines) * step
     cf = _font(bold, 32)
     d.ellipse((PAD, y - 40, PAD + 16, y - 24), fill=YELLOW)
     d.text((PAD + 28, y - 52), drawable(settings.channel_name, cf), font=cf, fill=WHITE)

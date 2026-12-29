@@ -200,3 +200,16 @@ def test_cover_title_lines_are_close_and_channel_name_sits_just_above(tmp_path):
     name, first, second = [b for b in bands if b[1] - b[0] > 10]
     assert second[0] - first[0] <= 125  # 96pt 글자의 줄 사이(전에는 139)
     assert 15 <= first[0] - name[1] <= 45
+
+
+def test_cover_title_stays_above_instagram_view_count():
+    """프로필 목록에서 인스타가 카드 높이 91.5% 아래 왼쪽에 조회수를 얹는다."""
+    from types import SimpleNamespace
+
+    from cardnews.photo_renderer import _cover
+    for title in ("하품은 왜 옮을까요?", "체중은 그대로인데 **허리 90cm**를 넘었다면?",
+                  "목욕 뒤 쪼글쪼글한 손가락, **물에 불어서**만은 아니에요"):
+        post = SimpleNamespace(title=title, topic="t", cover_photo="", background="", id="p1")
+        img = _cover(post, None, Settings(), 2).convert("L")
+        low = img.crop((0, int(img.height * 0.91), img.width, img.height))
+        assert max(low.getdata()) < 100, title
