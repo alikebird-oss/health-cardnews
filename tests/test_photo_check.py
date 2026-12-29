@@ -152,3 +152,13 @@ def test_screen_tells_which_photos_are_waiting_their_turn(ctx):
     assert "앞에 1개" in left["photo-w2"] and "앞에 2개" in left["photo-w1"]
     html = c.get("/").get_data(as_text=True)
     assert left["photo-w1"] in html and left["photo-now"] in html
+
+
+def test_autofix_button_sits_right_below_the_warnings(ctx):
+    deps, c = ctx
+    p = add_photo_post(deps, pid="p9")
+    p.warnings = ["AI 점검: 단정적이에요"]
+    deps.store.update(p)
+    html = c.get("/").get_data(as_text=True)
+    warn = html[html.index('id="warn-p9"'):html.index('id="photo-p9"')]
+    assert 'action="/post/p9/autofix"' in warn and "경고 자동으로 고치기" in warn

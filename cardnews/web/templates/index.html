@@ -58,7 +58,8 @@
   {% if p.status == 'approved' and sent is not none %}{% if p.id in sent %}<div class="muted">✅ GitHub로 보냄 — 예약 시간에 올라가요</div>{% else %}<div class="warn"><b>⚠ 아직 GitHub로 안 보냄</b> — 이대로는 올라가지 않아요. 위의 "승인한 것 GitHub로 보내기"를 눌러 주세요.</div>{% endif %}{% endif %}
   {% if editable and p.title_options %}<div class="muted" style="margin:4px 0">다른 제목 후보:
     {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" data-busy="바꾸고 점검하는 중..." style="padding:2px 8px;font-size:13px">{{ t|replace('**', '') }}</button></form> {% endfor %}</div>{% endif %}
-  <div id="warn-{{ p.id }}">{% for w in p.warnings %}<div class="warn">⚠ {{ w }}{% if w is photo_warning and editable %} — 아래 '사진 고치기'에 바꿀 점을 적거나, 괜찮으면 그대로 승인하세요{% endif %}</div>{% endfor %}</div>
+  <div id="warn-{{ p.id }}">{% for w in p.warnings %}<div class="warn">⚠ {{ w }}{% if w is photo_warning and editable %} — 아래 '사진 고치기'에 바꿀 점을 적거나, 괜찮으면 그대로 승인하세요{% endif %}</div>{% endfor %}
+    {% if editable and p.warnings|reject("photo_warning")|list %}<form method="post" action="/post/{{ p.id }}/autofix" class="row" style="margin:6px 0"><button data-busy="AI가 고치는 중... (1~3분)">🔧 경고 자동으로 고치기</button><span class="muted">AI가 경고 부분만 고치고 다시 점검해요. 고친 글을 읽어 보고 승인하세요.</span></form>{% endif %}</div>
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
   {% if p.is_photo_post %}<div id="photo-{{ p.id }}"{% if p.photos_state in ('pending', 'running') %} data-wait="photo-{{ p.id }}"{% endif %}>
     {% if p.photos_state in ('pending', 'running') %}<div class="photo-note"><b>{{ photo_notes[p.id] }}</b></div>
