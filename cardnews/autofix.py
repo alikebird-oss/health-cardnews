@@ -6,6 +6,7 @@ import re
 from dataclasses import replace
 from typing import Callable
 
+from .imagegen import is_photo_warning
 from .models import Post
 from .safety import DISCLAIMER, MANUAL_REVIEW, run_safety
 from .writer import MAX_POINTS, MIN_POINTS
@@ -78,7 +79,7 @@ def fix_post(chain, post: Post, extra_check: Callable[[Post], list[str]] | None 
     """경고를 고치고 다시 점검한다. (경고가 다 없어졌는지, 고친 횟수)를 돌려준다."""
     done = 0
     while True:
-        todo = [w for w in post.warnings if w != MANUAL_REVIEW]
+        todo = [w for w in post.warnings if w != MANUAL_REVIEW and not is_photo_warning(w)]
         if not todo or done >= rounds:
             break
         data = _content(post)

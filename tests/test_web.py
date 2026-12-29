@@ -509,7 +509,7 @@ def test_index_shows_cover_progress_and_regen(ctx):
     p.cover_photo_source = "fallback"
     deps.store.update(p)
     html = c.get("/").get_data(as_text=True)
-    assert "표지 사진 만드는 중" in html and "대체 사진" in html
+    assert "표지 사진을 만들고 검사하는 중" in html and "대체 사진" in html
     assert html.count("다시 만들기") == 2 and 'name="point_0"' in html
 
 

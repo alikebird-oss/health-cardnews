@@ -196,6 +196,13 @@ def make_cover_photo(post, settings, pool, usage: PhotoUsage, today: date, exe: 
 
 
 COVER_FALLBACK = "표지 사진을 만들지 못해 대체 사진을 썼습니다"
+PHOTO_CHECK_MARK = "사진 검사:"
+PHOTO_WARNING_MARKS = ("대체 사진을 썼습니다", "오늘 사진 한도", PHOTO_CHECK_MARK)
+
+
+def is_photo_warning(warning: str) -> bool:
+    """글이 아니라 표지 사진에 관한 경고인가. 글을 고쳐도 남고, 사진을 새로 만들면 다시 정해진다."""
+    return any(m in warning for m in PHOTO_WARNING_MARKS)
 
 
 def photo_warnings(post, limit_hit: bool, limit: int) -> list[str]:

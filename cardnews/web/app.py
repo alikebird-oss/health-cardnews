@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from ..engines import AllEnginesFailed
+from ..imagegen import is_photo_warning
 from ..models import Card, InvalidTransition
 from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make_post_from_reference,
                         pipeline_status)
@@ -75,6 +76,7 @@ def _day_of(iso: str, tz: ZoneInfo) -> date:
 def create_app(deps: Deps) -> Flask:
     app = Flask(__name__)
     app.secret_key = secrets.token_hex(16)
+    app.jinja_env.tests["photo_warning"] = is_photo_warning
     app.config["DEPS"] = deps
     tz = ZoneInfo(deps.settings.timezone)
     screening = threading.Event()
@@ -525,7 +527,7 @@ def create_app(deps: Deps) -> Flask:
         post.status, post.scheduled_at = "draft", None
         deps.store.update(post)
         deps.photo_worker.enqueue(pid)
-        flash("표지 사진을 다시 만들고 있습니다. 1~2분 뒤 다 되면 화면에 저절로 나옵니다.")
+        flash("표지 사진을 다시 만들고 있습니다. 검사까지 2~6분 걸리고, 다 되면 화면에 저절로 나옵니다.")
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 
@@ -840,8 +842,9 @@ def build_deps(root: Path = Path(".")) -> Deps:
 
     pool = BackgroundPool(settings.pool_dir, data / "backgrounds_history.json",
                           screener=MarkScreener(data / "background_screening.json"))
+    from ..photo_check import check_cover
     from .photo_worker import PhotoWorker
-    worker = PhotoWorker(store, settings, pool, lambda: datetime.now(tz).date())
+    worker = PhotoWorker(store, settings, pool, lambda: datetime.now(tz).date(), check=check_cover)
 
     return Deps(
         settings=settings, store=store, sync=do_sync, refresh=do_refresh, photo_worker=worker,
