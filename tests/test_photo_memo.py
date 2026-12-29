@@ -74,7 +74,7 @@ def test_page_knows_which_photos_are_still_being_made(ctx):
     p = deps.store.get("a")
     p.photos_state = "done"
     deps.store.update(p)
-    assert c.get("/waiting").get_json() == ["photo-b"]
+    assert list(c.get("/waiting").get_json()) == ["photo-b"]
 
 
 def test_saving_works_while_the_screen_keeps_reading(tmp_path):

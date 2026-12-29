@@ -235,6 +235,16 @@ def create_app(deps: Deps) -> Flask:
             return False
         return not post.scheduled_at or deps.now() - datetime.fromisoformat(post.scheduled_at) < PUBLISHED_SHOWN
 
+    def photo_notes(posts) -> dict[str, str]:
+        """사진이 아직인 게시물의 안내 문구. 사진은 한 장씩 만들므로 앞에 몇 개가 있는지 알려 준다."""
+        order = deps.photo_worker.order() if hasattr(deps.photo_worker, "order") else []
+        busy = [p for p in posts if p.photos_state in ("pending", "running")]
+        busy.sort(key=lambda p: (p.photos_state != "running", order.index(p.id) if p.id in order else len(order)))
+        temp = "지금 보이는 카드는 임시예요. 다 되면 저절로 바뀌어요."
+        return {p.id: (f"📷 표지 사진을 만들고 검사하는 중 — 2~6분 걸려요. {temp}" if p.photos_state == "running" or n == 0
+                       else f"⏳ 사진 차례를 기다리는 중 — 앞에 {n}개 있어요. 한 장씩 만들어요. {temp}")
+                for n, p in enumerate(busy)}
+
     @app.get("/")
     def index():
         refresh_cloud()
@@ -299,7 +309,7 @@ def create_app(deps: Deps) -> Flask:
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < MIN_POOL, pool_dir=str(deps.settings.pool_dir),
                                flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER,
-                               photo_progress=photo_progress, **extra)
+                               photo_progress=photo_progress, photo_notes=photo_notes(posts), **extra)
 
     @app.post("/generate")
     def generate():
@@ -756,10 +766,10 @@ def create_app(deps: Deps) -> Flask:
     @app.get("/waiting")
     def waiting():
         """아직 뒤에서 만들고 있는 것들. 화면이 몇 초마다 물어보고, 빠진 것은 새 내용으로 바꿔 끼운다."""
-        names = [f"photo-{p.id}" for p in deps.store.list() if p.photos_state in ("pending", "running")]
+        left = {f"photo-{pid}": note for pid, note in photo_notes(deps.store.list()).items()}
         if ego_running.is_set() or searching.is_set():
-            names.append("trends")
-        return jsonify(names)
+            left["trends"] = ""
+        return jsonify(left)
 
     @app.get("/images/<pid>/<int:n>")
     def image(pid, n):

@@ -61,7 +61,7 @@
   <div id="warn-{{ p.id }}">{% for w in p.warnings %}<div class="warn">⚠ {{ w }}{% if w is photo_warning and editable %} — 아래 '사진 고치기'에 바꿀 점을 적거나, 괜찮으면 그대로 승인하세요{% endif %}</div>{% endfor %}</div>
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
   {% if p.is_photo_post %}<div id="photo-{{ p.id }}"{% if p.photos_state in ('pending', 'running') %} data-wait="photo-{{ p.id }}"{% endif %}>
-    {% if p.photos_state in ('pending', 'running') %}<div class="muted">📷 표지 사진을 만들고 검사하는 중 — 2~6분 걸려요. 다 되면 저절로 바뀌어요.</div>
+    {% if p.photos_state in ('pending', 'running') %}<div class="photo-note"><b>{{ photo_notes[p.id] }}</b></div>
     {% elif p.photos_state == 'done' %}<div class="muted">📷 사진 완료</div>{% endif %}
     <div class="thumbs">{% for f in p.image_files %}<div style="display:inline-block;vertical-align:top;text-align:center">
       <img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">
@@ -225,7 +225,11 @@ document.querySelectorAll(".bulk").forEach((bar) => {
   const check = async () => {
     try {
       const left = await (await fetch("/waiting")).json();
-      const done = waits().filter((x) => !left.includes(x.dataset.wait));
+      const done = waits().filter((x) => !(x.dataset.wait in left));
+      for (const x of waits()) {  // 앞 순서가 끝나면 '앞에 N개'도 줄어든다
+        const note = x.querySelector(".photo-note b");
+        if (note && left[x.dataset.wait]) note.textContent = left[x.dataset.wait];
+      }
       if (done.length) {
         const page = new DOMParser().parseFromString(await (await fetch("/")).text(), "text/html");
         const swap = (id) => {

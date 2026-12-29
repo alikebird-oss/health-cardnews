@@ -50,6 +50,10 @@ class PhotoWorker:
             if p.photos_state in ("pending", "running") and p.status in WORKABLE:
                 self.enqueue(p.id)
 
+    def order(self) -> list[str]:
+        """차례를 기다리는 게시물 id(만드는 순서대로)."""
+        return list(self.queue.queue)
+
     def progress(self, post_id: str) -> tuple[int, int] | None:
         return self._progress.get(post_id)
 

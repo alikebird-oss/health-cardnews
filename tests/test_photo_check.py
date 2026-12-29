@@ -131,3 +131,24 @@ def test_screen_shows_photo_warning_without_text_autofix_button(ctx):
     p.warnings.append("글 경고")
     deps.store.update(p)
     assert "경고 자동으로 고치기" in c.get("/").get_data(as_text=True)
+
+
+def test_screen_tells_which_photos_are_waiting_their_turn(ctx):
+    """사진은 한 장씩 만든다. 기다리는 글이 '만드는 중'으로 보이면 고장으로 오해한다."""
+    deps, c = ctx
+
+    class Worker:
+        def order(self):
+            return ["w2", "w1"]
+
+        def progress(self, pid):
+            return None
+    deps.photo_worker = Worker()
+    for pid, state in (("w1", "pending"), ("w2", "pending"), ("now", "running"), ("ok", "done")):
+        add_photo_post(deps, pid=pid, state=state)
+    left = c.get("/waiting").get_json()
+    assert set(left) == {"photo-now", "photo-w1", "photo-w2"}
+    assert "만들고 검사하는 중" in left["photo-now"]
+    assert "앞에 1개" in left["photo-w2"] and "앞에 2개" in left["photo-w1"]
+    html = c.get("/").get_data(as_text=True)
+    assert left["photo-w1"] in html and left["photo-now"] in html
