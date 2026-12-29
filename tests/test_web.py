@@ -635,7 +635,9 @@ def test_autofix_button_fixes_warnings_and_returns_to_draft(ctx):
                                 "cards": [{"heading": f"H{i}", "body": "설명"} for i in range(4)]},
                                ensure_ascii=False), "fake"
     deps.chain_factory = lambda: FixChain()
-    r = c.post("/post/p1/autofix", follow_redirects=True)
+    c.post("/post/p1/autofix")
+    c.application.config["TEXT_FIXER"].join()
+    r = c.get("/")
     p = deps.store.get("p1")
     assert p.title == "낮잠 20분이 딱" and p.warnings == [] and p.status == "draft"
     assert "경고를 모두 고쳤" in r.get_data(as_text=True)

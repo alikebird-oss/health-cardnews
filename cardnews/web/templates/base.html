@@ -57,7 +57,7 @@
   document.addEventListener("submit", (e) => {
     if (e.defaultPrevented) return;
     const form = e.target;
-    if ([...dirty].some((f) => f !== form) && !confirm("저장하지 않은 수정이 있어요. 이대로 하면 수정한 내용이 사라져요. 계속할까요?")) {
+    if ([...dirty].some((f) => f.isConnected && f !== form) && !confirm("저장하지 않은 수정이 있어요. 이대로 하면 수정한 내용이 사라져요. 계속할까요?")) {
       e.preventDefault();
       return;
     }

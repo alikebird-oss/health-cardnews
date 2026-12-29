@@ -50,19 +50,22 @@
 </div>
 
 {% macro post_card(p, editable=True) %}
-<div class="card" id="post-{{ p.id }}">
+{% set fixing = p.id in fix_notes %}
+<div class="card" id="post-{{ p.id }}"{% if fixing %} data-wait="fix-{{ p.id }}"{% endif %}>
   <div class="post-head">
     <div>{% if p.status in ('draft', 'failed', 'published') %}<input type="checkbox" class="pick" form="{{ 'bulk-hide' if p.status == 'published' else 'bulk' }}" name="ids" value="{{ p.id }}" aria-label="이 글 고르기" autocomplete="off">{% endif %}<span class="tag">{{ p.category }}</span><span class="tag">{{ '1장' if p.format == 'single' else '카드뉴스' }}</span><b style="font-size:18px">{{ (p.title or p.topic)|replace('**', '') }}</b></div>
     <div class="muted">{% if p.reference %}참고: {{ p.reference }} · {% endif %}{% if p.scheduled_at %}예약 {{ p.scheduled_at[:16].replace('T',' ') }}{% endif %} · 글: {{ p.engine }}</div>
   </div>
   {% if p.status == 'approved' and sent is not none %}{% if p.id in sent %}<div class="muted">✅ GitHub로 보냄 — 예약 시간에 올라가요</div>{% else %}<div class="warn"><b>⚠ 아직 GitHub로 안 보냄</b> — 이대로는 올라가지 않아요. 위의 "승인한 것 GitHub로 보내기"를 눌러 주세요.</div>{% endif %}{% endif %}
-  {% if editable and p.title_options %}<div class="muted" style="margin:4px 0">다른 제목 후보:
+  {% if editable and p.title_options and not fixing %}<div class="muted" style="margin:4px 0">다른 제목 후보:
     {% for t in p.title_options %}<form method="post" action="/post/{{ p.id }}/edit" style="display:inline"><input type="hidden" name="title" value="{{ t }}"><button class="secondary" data-busy="바꾸고 점검하는 중..." style="padding:2px 8px;font-size:13px">{{ t|replace('**', '') }}</button></form> {% endfor %}</div>{% endif %}
   <div id="warn-{{ p.id }}">{% for w in p.warnings %}<div class="warn">⚠ {{ w }}{% if w is photo_warning and editable %} — 아래 '사진 고치기'에 바꿀 점을 적거나, 괜찮으면 그대로 승인하세요{% endif %}</div>{% endfor %}
-    {% if editable and p.warnings|reject("photo_warning")|list %}<form method="post" action="/post/{{ p.id }}/autofix" class="row" style="margin:6px 0"><button data-busy="AI가 고치는 중... (1~3분)">🔧 경고 자동으로 고치기</button><span class="muted">AI가 경고 부분만 고치고 다시 점검해요. 고친 글을 읽어 보고 승인하세요.</span></form>{% endif %}</div>
+    {% if fixing %}<p><b data-note="fix-{{ p.id }}">{{ fix_notes[p.id] }}</b></p>
+    {% elif p.status == "draft" and fix_result(p.id) %}<p><b>{{ fix_result(p.id) }}</b></p>{% endif %}
+    {% if editable and not fixing and p.warnings|reject("photo_warning")|list %}<form method="post" action="/post/{{ p.id }}/autofix" class="row" style="margin:6px 0"><button data-busy="고치기를 시작하는 중...">🔧 경고 자동으로 고치기</button><span class="muted">AI가 경고 부분만 고치고 다시 점검해요. 고친 글을 읽어 보고 승인하세요.</span></form>{% endif %}</div>
   {% if p.error %}<div class="warn">오류: {{ p.error }}</div>{% endif %}
   {% if p.is_photo_post %}<div id="photo-{{ p.id }}"{% if p.photos_state in ('pending', 'running') %} data-wait="photo-{{ p.id }}"{% endif %}>
-    {% if p.photos_state in ('pending', 'running') %}<div class="photo-note"><b>{{ photo_notes[p.id] }}</b></div>
+    {% if p.photos_state in ('pending', 'running') %}<div><b data-note="photo-{{ p.id }}">{{ photo_notes[p.id] }}</b></div>
     {% elif p.photos_state == 'done' %}<div class="muted">📷 사진 완료</div>{% endif %}
     <div class="thumbs">{% for f in p.image_files %}<div style="display:inline-block;vertical-align:top;text-align:center">
       <img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">
@@ -81,7 +84,7 @@
   </div>{% else %}
   <div class="thumbs">{% for f in p.image_files %}<img src="/images/{{ p.id }}/{{ loop.index }}" alt="카드 {{ loop.index }}">{% endfor %}</div>
   {% endif %}
-  {% if editable %}
+  {% if editable and not fixing %}
   <details><summary>글 고치기</summary>
     <form method="post" action="/post/{{ p.id }}/edit" class="edit-form">
       <label>제목 (노랗게 칠할 말은 **이렇게** 감싸요)</label><input name="title" value="{{ p.title }}">
@@ -95,11 +98,11 @@
       <p class="muted">해시태그: {{ p.hashtags|join(' ') }}</p>
       <p class="muted">출처 후보: {{ p.sources|join(', ') }}</p>
       <button data-busy="저장하고 점검하는 중... (10~30초)">수정 저장</button>
-      {% if p.warnings|reject("photo_warning")|list %}<button formaction="/post/{{ p.id }}/autofix" class="secondary" data-busy="AI가 고치는 중... (1~3분)">경고 자동으로 고치기</button><span class="muted"> 경고 부분만 AI가 고치고 다시 점검해요</span>{% endif %}
+      {% if p.warnings|reject("photo_warning")|list %}<button formaction="/post/{{ p.id }}/autofix" class="secondary" data-busy="고치기를 시작하는 중...">경고 자동으로 고치기</button><span class="muted"> 경고 부분만 AI가 고치고 다시 점검해요</span>{% endif %}
     </form>
   </details>
   {% endif %}
-  <div class="row" id="acts-{{ p.id }}" style="margin-top:8px">
+  <div class="row" id="acts-{{ p.id }}" style="margin-top:8px">{% if not fixing %}
     {% if p.status == 'draft' %}
     <form method="post" action="/post/{{ p.id }}/approve" class="row">
       <input type="datetime-local" name="scheduled_at" style="width:auto" title="비워 두면 다음 빈 시간으로 예약">
@@ -117,7 +120,7 @@
     <form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="template"><button class="secondary">기본 배경</button></form>
     {% if p.background %}<form method="post" action="/post/{{ p.id }}/background"><input type="hidden" name="action" value="exclude"><button class="secondary">이 배경 빼기</button></form>{% endif %}{% endif %}
     <form method="post" action="/post/{{ p.id }}/reject" onsubmit="return confirm('이 게시물을 버릴까요? 나중에 \'버린 글\'에서 되돌릴 수 있어요.')"><button class="bad">버리기</button></form>
-    {% endif %}
+    {% endif %}{% endif %}
   </div>
 </div>
 {% endmacro %}
@@ -125,6 +128,7 @@
 {% if groups.failed %}<h2>올리기 실패 ({{ groups.failed|length }})</h2>{% for p in groups.failed %}{{ post_card(p) }}{% endfor %}{% endif %}
 
 <h2>승인 기다리는 초안 ({{ groups.draft|length }})</h2>
+<div id="fix-all">{% if fixable > fix_notes|length %}<form method="post" action="/posts/autofix" class="row" style="margin:0 0 12px"><button data-busy="고치기를 시작하는 중...">🔧 모든 경고 자동으로 고치기 ({{ fixable }}개 글)</button><span class="muted">한 글씩 차례로 고치고, 다 된 글부터 저절로 바뀌어요.</span></form>{% endif %}</div>
 {% for p in groups.draft %}{{ post_card(p) }}{% else %}<p class="muted">초안이 없습니다. 위에서 "카드뉴스 만들기"를 눌러 보세요.</p>{% endfor %}
 
 <h2>예약됨 ({{ groups.approved|length }})</h2>
@@ -198,11 +202,11 @@
 <script>
 // 초안·실패한 글(버리기)과 올라간 글(화면에서 지우기)은 막대가 따로라 섞이지 않는다
 document.querySelectorAll(".bulk").forEach((bar) => {
-  const picks = [...document.querySelectorAll(`.pick[form="${bar.id}"]`)];
-  const count = () => picks.filter((x) => x.checked).length;
+  const picks = () => [...document.querySelectorAll(`.pick[form="${bar.id}"]`)];  // 카드가 바뀔 수 있어 그때그때 찾는다
+  const count = () => picks().filter((x) => x.checked).length;
   const update = () => { bar.hidden = !count(); bar.querySelector(".bulk-count").textContent = count(); };
-  const setAll = (on) => { picks.forEach((x) => { x.checked = on; }); update(); };
-  picks.forEach((x) => x.addEventListener("change", update));
+  const setAll = (on) => { picks().forEach((x) => { x.checked = on; }); update(); };
+  document.addEventListener("change", (e) => { if (e.target.matches(".pick")) update(); });
   bar.querySelector(".bulk-all").onclick = () => setAll(true);
   bar.querySelector(".bulk-none").onclick = () => setAll(false);
   bar.addEventListener("submit", (e) => {
@@ -228,7 +232,7 @@ document.querySelectorAll(".bulk").forEach((bar) => {
       const left = await (await fetch("/waiting")).json();
       const done = waits().filter((x) => !(x.dataset.wait in left));
       for (const x of waits()) {  // 앞 순서가 끝나면 '앞에 N개'도 줄어든다
-        const note = x.querySelector(".photo-note b");
+        const note = document.querySelector(`[data-note="${x.dataset.wait}"]`);
         if (note && left[x.dataset.wait]) note.textContent = left[x.dataset.wait];
       }
       if (done.length) {
@@ -238,6 +242,21 @@ document.querySelectorAll(".bulk").forEach((bar) => {
           if (old && now) old.replaceWith(document.importNode(now, true));
         };
         for (const x of done) {
+          if (x.dataset.wait.startsWith("fix-")) {  // 글을 다 고쳤으면 카드 전체를 바꾼다
+            const memo = x.querySelector("textarea[name=memo]")?.value, picked = x.querySelector(".pick")?.checked;
+            page.querySelectorAll(`[id="${x.id}"] .thumbs img`).forEach((i) => { i.setAttribute("src", i.getAttribute("src") + "?t=" + Date.now()); });
+            swap(x.id);
+            swap("fix-all");
+            const card = document.getElementById(x.id);
+            if (picked && card.querySelector(".pick")) card.querySelector(".pick").checked = true;
+            const box = card.querySelector("textarea[name=memo]");
+            if (memo && box) {  // 적고 있던 사진 메모는 지킨다
+              box.value = memo;
+              box.closest("details").open = true;
+              box.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            continue;
+          }
           const id = x.id, post = id.replace("photo-", ""), warn = "warn-" + post;
           page.querySelectorAll(`[id="${id}"] .thumbs img`).forEach((i) => { i.setAttribute("src", i.getAttribute("src") + "?t=" + Date.now()); });
           x.removeAttribute("data-wait");
@@ -247,7 +266,8 @@ document.querySelectorAll(".bulk").forEach((bar) => {
             swap("acts-" + post);  // 경고가 생기면 승인 칸에 확인 표시도 필요하다
           }
         }
-        say(done.some((x) => x.id !== "trends") ? "✅ 새 사진이 나왔어요" : "✅ 조사가 끝났어요");
+        const kind = (start) => done.some((x) => x.id.startsWith(start));
+        say(kind("post-") ? "✅ 경고 고치기가 끝난 글이 있어요" : kind("photo-") ? "✅ 새 사진이 나왔어요" : "✅ 조사가 끝났어요");
       }
     } catch { /* 인터넷이나 프로그램이 잠깐 끊겨도 다음에 다시 묻는다 */ }
     if (waits().length) setTimeout(check, 4000);

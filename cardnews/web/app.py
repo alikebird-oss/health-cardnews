@@ -25,6 +25,7 @@ from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make
 from ..renderer import render
 from ..safety import DISCLAIMER, run_safety
 from ..setup_check import MIN_POOL
+from .text_fixer import TextFixer, text_warnings
 from . import setup_routes, wizard_routes
 
 ACTIVE = ("approved", "publishing", "published")
@@ -309,7 +310,9 @@ def create_app(deps: Deps) -> Flask:
         return render_template("index.html", groups=groups, stages=stages, pool_size=pool_size,
                                pool_low=pool_size < MIN_POOL, pool_dir=str(deps.settings.pool_dir),
                                flagged=flagged, pending=len(pending), disclaimer=DISCLAIMER,
-                               photo_progress=photo_progress, photo_notes=photo_notes(posts), **extra)
+                               photo_progress=photo_progress, photo_notes=photo_notes(posts),
+                               fix_notes=fix_notes(), fix_result=fixer.result,
+                               fixable=sum(1 for p in groups["draft"] if text_warnings(p)), **extra)
 
     @app.post("/generate")
     def generate():
@@ -381,12 +384,12 @@ def create_app(deps: Deps) -> Flask:
 
     def save_edited(post, was: str, message: str):
         pid = post.id
-        pool = deps.pool if (post.background or post.is_photo_post) else None
+        fixer.forget(pid)  # 글이 바뀌었으니 지난 고치기 결과 안내는 지운다
         with deps.store.lock:
             if post.is_photo_post:  # 고치는 사이 사진 작업자가 바꾼 사진은 그대로 둔다
                 from .photo_worker import merge_photo_fields
                 merge_photo_fields(post, deps.store.get(pid))
-            rerender(post, pool)
+            rerender_edited(post)
             post.status = "draft"  # 수정하면 다시 승인받아야 한다
             post.scheduled_at = None
             deps.store.update(post)
@@ -394,27 +397,35 @@ def create_app(deps: Deps) -> Flask:
         withdraw(was)
         return redirect(url_for("index") + f"#post-{pid}")
 
+    def rerender_edited(post) -> None:
+        rerender(post, deps.pool if (post.background or post.is_photo_post) else None)
+
+    fixer = TextFixer(deps.store, lambda: deps.chain_factory(), rerender_edited, reference_warnings)
+    app.config["TEXT_FIXER"] = fixer
+
     @app.post("/post/<pid>/autofix")
     def autofix(pid):
-        from ..autofix import fix_post
         post = get_post(pid)
         if post.status not in ("draft", "approved", "failed"):
             raise UserError("이미 올라가는 중이거나 올라간 게시물은 수정할 수 없습니다")
         was = post.status
         apply_form(post)  # 저장을 누르지 않고 적어 둔 내용도 지킨다
-        try:
-            chain = deps.chain_factory()
-        except AllEnginesFailed:
-            raise UserError("사용할 수 있는 글 엔진이 없습니다. '연결 설정'에서 Claude 로그인을 확인해 주세요.")
-        try:
-            ok, rounds = fix_post(chain, post, extra_check=reference_warnings)
-        except AllEnginesFailed:
-            return save_edited(post, was, "⚠ AI가 응답하지 않아 경고를 고치지 못했습니다. 직접 적은 내용은 저장했습니다. 잠시 뒤 다시 눌러 주세요.")
-        if ok:
-            msg = "경고를 모두 고쳤습니다. 고친 글을 읽어 보고 승인해 주세요."
-        else:
-            msg = f"{rounds}번 고쳤지만 경고가 {len(post.warnings)}개 남았습니다. 남은 경고를 읽고 '글 고치기'에서 직접 다듬어 주세요."
-        return save_edited(post, was, msg)
+        answer = save_edited(post, was, "경고를 고치고 있습니다. 1~3분 걸리고, 다 되면 저절로 바뀝니다. 그동안 다른 글을 보셔도 됩니다.")
+        fixer.enqueue(pid)
+        return answer
+
+    @app.post("/posts/autofix")
+    def autofix_all():
+        """경고가 있는 초안을 모두 고친다. 승인한 글은 경고를 보고 승인한 것이라 건드리지 않는다."""
+        n = sum(fixer.enqueue(p.id) for p in deps.store.list("draft") if text_warnings(p))
+        flash(f"글 {n}개의 경고를 차례로 고치고 있습니다. 다 된 글부터 저절로 바뀝니다." if n
+              else "새로 고칠 경고가 없습니다.")
+        return redirect(url_for("index"))
+
+    def fix_notes() -> dict[str, str]:
+        return {pid: ("🔧 AI가 경고를 고치는 중 — 1~3분 걸려요. 다 되면 저절로 바뀌어요." if n == 0
+                      else f"⏳ 경고 고치기 차례를 기다리는 중 — 앞에 {n}개 있어요. 다 되면 저절로 바뀌어요.")
+                for n, pid in enumerate(fixer.order())}
 
     @app.post("/post/<pid>/approve")
     def approve(pid):
@@ -423,6 +434,8 @@ def create_app(deps: Deps) -> Flask:
             raise UserError("초안 상태의 게시물만 승인할 수 있습니다")
         if post.photos_state in ("pending", "running"):
             raise UserError("사진을 만드는 중입니다. 다 만들어진 뒤에 승인해 주세요.")
+        if pid in fixer.order():
+            raise UserError("AI가 경고를 고치는 중입니다. 다 고친 뒤에 읽어 보고 승인해 주세요.")
         if post.warnings and not request.form.get("confirm_warnings"):
             raise UserError("경고가 있는 게시물입니다. 내용을 확인한 뒤 '경고를 확인했습니다'에 체크하고 승인해 주세요.")
         raw = request.form.get("scheduled_at", "").strip()
@@ -767,6 +780,7 @@ def create_app(deps: Deps) -> Flask:
     def waiting():
         """아직 뒤에서 만들고 있는 것들. 화면이 몇 초마다 물어보고, 빠진 것은 새 내용으로 바꿔 끼운다."""
         left = {f"photo-{pid}": note for pid, note in photo_notes(deps.store.list()).items()}
+        left.update({f"fix-{pid}": note for pid, note in fix_notes().items()})
         if ego_running.is_set() or searching.is_set():
             left["trends"] = ""
         return jsonify(left)

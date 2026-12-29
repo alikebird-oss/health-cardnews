@@ -44,6 +44,7 @@ def test_autofix_keeps_text_typed_but_not_saved(ctx):
     chain = FixChain()
     deps.chain_factory = lambda: chain
     c.post("/post/p1/autofix", data={"title": "내가 고친 제목", "caption": "내가 고친 캡션", "body_0": "내가 고친 본문"})
+    c.application.config["TEXT_FIXER"].join()
     p = deps.store.get("p1")
     assert p.title == "내가 고친 제목" and p.caption.startswith("내가 고친 캡션")
     assert p.cards[0].body == "내가 고친 본문" and "내가 고친 제목" in chain.prompts[0]
@@ -53,7 +54,9 @@ def test_autofix_saves_typed_text_even_if_ai_does_not_answer(ctx):
     deps, c = ctx
     add_post(deps, warnings=["AI 점검: 과장"])
     deps.chain_factory = lambda: FixChain(fail=True)
-    html = c.post("/post/p1/autofix", data={"title": "내가 고친 제목"}, follow_redirects=True).get_data(as_text=True)
+    c.post("/post/p1/autofix", data={"title": "내가 고친 제목"})
+    c.application.config["TEXT_FIXER"].join()
+    html = c.get("/").get_data(as_text=True)
     p = deps.store.get("p1")
     assert p.title == "내가 고친 제목" and p.warnings  # 점검을 못 했으니 경고는 남긴다
     assert "AI가 응답하지 않아" in html
