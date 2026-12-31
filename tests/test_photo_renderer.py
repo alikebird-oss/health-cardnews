@@ -42,7 +42,7 @@ def test_short_points_make_two_cards(tmp_path):
 
 
 def test_long_points_make_three_cards(tmp_path):
-    post = photo_post(LONG)
+    post = photo_post(LONG + LONG[:3])
     res = render_photo_post(post, None, with_photo(tmp_path, post), tmp_path / "out")
     assert len(res.files) == 3 and TRUNCATED not in post.warnings
 
@@ -213,3 +213,12 @@ def test_cover_title_stays_above_instagram_view_count():
         img = _cover(post, None, Settings(), 2).convert("L")
         low = img.crop((0, int(img.height * 0.91), img.width, img.height))
         assert max(low.getdata()) < 100, title
+
+
+def test_six_two_line_points_fit_on_one_card_with_smaller_text(tmp_path):
+    """마지막 한 문장 때문에 셋째 장이 생기지 않는다(2026-12-31 위암 글)."""
+    points = ["위암은 짠 음식만의 문제가 아니라 **헬리코박터균**도 큰 위험 요인이에요", "WHO 산하 국제암연구소는 이 균을 **1군 발암 요인**으로 분류해요",
+              "부모·형제가 위암이면 위험이 **2~3배** 높다는 연구가 있어요", "균은 주로 **어린 시절** 가족 사이에서 옮는 것으로 알려져 있어요",
+              "찌개는 **개인 접시**에 덜어 먹는 습관이 도움이 될 수 있어요", "가족력이 있다면 **40세** 전이라도 검사 시기를 의사와 상의해요"]
+    groups, cut, size = split_points(points, Settings(data_dir=tmp_path))
+    assert groups == [points] and not cut and size >= 36
