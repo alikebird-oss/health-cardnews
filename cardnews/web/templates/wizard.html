@@ -24,7 +24,7 @@
 {% elif step == 'claude' %}
   <p>글을 쓰는 데 지금 쓰고 계신 Claude 구독을 사용합니다. 별도 비용이나 API 키는 필요 없습니다.</p>
   {% if not claude %}<p class="danger">Claude 프로그램(claude)을 찾을 수 없습니다. Claude 데스크톱 앱의 Code 기능이 설치되어 있는지 확인해 주세요.</p>{% endif %}
-  <ol><li><b>로그인 창 열기</b>를 누르면 검은 창이 열립니다.</li><li>그 창에 <code>/login</code> 을 입력하고 안내대로 브라우저에서 로그인합니다.</li><li>창을 닫고 <b>다시 확인</b>을 누릅니다.</li></ol>
+  <ol><li><b>로그인 창 열기</b>를 누르면 검은 창과 브라우저가 열립니다.</li><li>브라우저에서 Claude 계정으로 로그인하고 승인을 누릅니다.</li><li><b>다시 확인</b>을 누릅니다.</li></ol>
   <form class="inline" method="post" action="/wizard/claude"><input type="hidden" name="action" value="login"><button class="secondary">로그인 창 열기</button></form>
   <form class="inline" method="post" action="/wizard/claude"><input type="hidden" name="action" value="check"><button onclick="this.textContent='확인 중...'">다시 확인</button></form>
 

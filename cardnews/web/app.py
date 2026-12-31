@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -26,6 +27,7 @@ from ..pipeline import (STAGE_LABELS, STAGES, assign_slots, generate_batch, make
 from ..renderer import render
 from ..safety import DISCLAIMER, run_safety, tidy_caption
 from ..setup_check import MIN_POOL
+from .login_watch import LoginWatch, read_claude_status
 from .text_fixer import TextFixer, text_warnings
 from . import setup_routes, wizard_routes
 
@@ -55,6 +57,8 @@ class Deps:
     photo_worker: Any = None  # 사진형 카드의 사진을 백그라운드로 만든다
     post_reader: Callable[[str], dict] | None = None  # 글이 없는 후보: 게시물 1개를 열어 글·표지 주소 읽기
     image_fetcher: Callable[[str, Path], Path | None] | None = None  # 표지 사진 받기
+    login_status: Callable[[], dict | None] | None = None  # Claude 로그인이 언제 끝나는지 읽기
+    open_login: Callable[[], None] | None = None  # Claude 로그인 창 열기
 
 
 class UserError(Exception):
@@ -86,6 +90,8 @@ def create_app(deps: Deps) -> Flask:
     screening = threading.Event()
     searching = threading.Event()
     ego_running = threading.Event()
+    login = LoginWatch(deps.login_status, deps.now, tz)
+    app.config["LOGIN_WATCH"] = login
     if deps.trend_store is None:
         from ..trends import TrendStore
         deps.trend_store = TrendStore(Path(deps.settings.data_dir) / "trends.json")
@@ -232,7 +238,20 @@ def create_app(deps: Deps) -> Flask:
 
     @app.errorhandler(UserError)
     def user_error(e):
-        return render_template("message.html", message=str(e)), 400
+        return render_template("message.html", message=str(e),
+                               login_button=deps.open_login is not None and "Claude 로그인" in str(e)), 400
+
+    @app.post("/claude-login")
+    def claude_login():
+        if deps.open_login is None:
+            raise UserError("이 화면에서는 로그인 창을 열 수 없습니다")
+        try:
+            deps.open_login()
+        except OSError as err:
+            raise UserError(f"로그인 창을 열지 못했습니다 ({err})")
+        login.opened()
+        flash("로그인 창을 열었습니다. 브라우저에 나온 Claude 화면에서 로그인하고 승인을 눌러 주세요.")
+        return redirect(url_for("index"))
 
     def just_published(post) -> bool:
         if post.hidden:
@@ -277,6 +296,9 @@ def create_app(deps: Deps) -> Flask:
         pool_size = deps.pool.size()
         flagged = deps.pool.flagged() if hasattr(deps.pool, "flagged") else []
         extra = (deps.extra or {}).get("index_context", lambda: {})()
+        login.refresh(wait=3)
+        extra.setdefault("login_warning", login.warning())
+        extra.setdefault("login_waiting", login.waiting())
         extra.setdefault("token_warning", setup_routes.token_warning(deps))
         extra.setdefault("cloud_pending", cloud_still_approved(posts))
         extra.setdefault("sent", sent_ids(posts))
@@ -332,6 +354,8 @@ def create_app(deps: Deps) -> Flask:
                               deps.now())
         for p in made:
             queue_photos(p)
+        if len(made) < n:  # 로그인이 끝난 탓인지 바로 확인해 위쪽에 알린다
+            login.refresh(wait=5, force=True)
         flash(f"카드뉴스 {len(made)}개를 만들었습니다." + ("" if len(made) == n else " 일부는 실패했습니다. 위 진행 상태를 확인하세요."))
         return redirect(url_for("index"))
 
@@ -786,6 +810,9 @@ def create_app(deps: Deps) -> Flask:
         left.update({f"fix-{pid}": note for pid, note in fix_notes().items()})
         if ego_running.is_set() or searching.is_set():
             left["trends"] = ""
+        if login.waiting():
+            login.refresh()
+            left["login"] = ""
         return jsonify(left)
 
     @app.get("/images/<pid>/<int:n>")
@@ -873,6 +900,8 @@ def build_deps(root: Path = Path(".")) -> Deps:
     from .photo_worker import PhotoWorker
     worker = PhotoWorker(store, settings, pool, lambda: datetime.now(tz).date(), check=check_cover)
 
+    from ..wizard import open_console
+    claude = shutil.which("claude")
     return Deps(
         settings=settings, store=store, sync=do_sync, refresh=do_refresh, photo_worker=worker,
         bank=TopicBank(data / "topics.json", Path(__file__).resolve().parent.parent / "seed_topics.yaml"),
@@ -881,6 +910,8 @@ def build_deps(root: Path = Path(".")) -> Deps:
         tracker=StageTracker(data / "pipeline.json"), now=lambda: datetime.now(tz),
         env=lambda: load_env(root / ".env"),
         discovery_factory=lambda: _make_discovery(root, data, tz),
+        login_status=(lambda: read_claude_status(claude)) if claude else None,
+        open_login=(lambda: open_console([claude, "auth", "login"])) if claude else None,
     )
 
 

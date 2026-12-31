@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="danger">{{ message }}</div>
+{% if login_button %}<form method="post" action="/claude-login" style="margin:12px 0"><button data-busy="로그인 창을 여는 중...">🔑 Claude 다시 로그인</button></form>{% endif %}
 <p><a class="btn" href="/">오늘 작업으로 돌아가기</a></p>
 {% endblock %}

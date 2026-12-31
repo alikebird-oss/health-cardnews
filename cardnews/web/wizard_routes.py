@@ -61,8 +61,8 @@ def register(app, deps, UserError) -> None:
             elif action == "login":
                 if not exe:
                     raise UserError(f"{step} 프로그램을 찾을 수 없습니다. 먼저 설치해 주세요.")
-                open_console([exe] if step == "claude" else [exe, "login"], popen=w.popen)
-                flash("새 창이 열렸습니다. " + ("창에 /login 을 입력하고 안내에 따라 로그인한 뒤, 창을 닫고 '다시 확인'을 눌러 주세요."
+                open_console([exe, "auth", "login"] if step == "claude" else [exe, "login"], popen=w.popen)
+                flash("새 창이 열렸습니다. " + ("브라우저에서 Claude 계정으로 로그인하고 승인한 뒤 '다시 확인'을 눌러 주세요."
                                            if step == "claude" else "브라우저에서 ChatGPT 계정으로 로그인한 뒤 '다시 확인'을 눌러 주세요."))
             elif action == "check":
                 ok, msg = w.engine_check(step)

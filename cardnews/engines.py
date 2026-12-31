@@ -21,6 +21,8 @@ from typing import Protocol
 import requests
 
 _LIMIT = re.compile(r"(usage|rate)[ _-]?limit|limit reached|quota|too many requests", re.I)
+_LOGIN = re.compile(r"failed to authenticate|not logged in|auth login|please run /login|invalid authentication", re.I)
+LOGIN_ENDED = "로그인이 끝났습니다"
 
 
 class EngineError(Exception):
@@ -30,6 +32,9 @@ class EngineError(Exception):
 class AllEnginesFailed(Exception):
     def __init__(self, errors: dict[str, str]):
         self.errors = errors
+        if LOGIN_ENDED in errors.get("claude", ""):
+            super().__init__("Claude 로그인이 끝나서 글을 쓸 수 없어요. 다시 로그인한 뒤 한 번 더 눌러 주세요.")
+            return
         detail = "; ".join(f"{k}: {v}" for k, v in errors.items()) or "사용 가능한 엔진이 없습니다"
         super().__init__(f"모든 글 엔진이 실패했습니다 ({detail})")
 
@@ -77,6 +82,8 @@ class _CliEngine:
             msg = (res.stderr or res.stdout or "").strip()[:300]
             if _LIMIT.search(msg):
                 raise EngineError(f"{self.name}: 사용 한도에 도달했습니다")
+            if _LOGIN.search(msg):
+                raise EngineError(f"{self.name}: {LOGIN_ENDED}")
             raise EngineError(f"{self.name}: 종료 코드 {res.returncode} {msg}")
         return _check_output(self.name, res.stdout)
 

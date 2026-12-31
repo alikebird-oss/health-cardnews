@@ -27,6 +27,13 @@
 
 {% if cloud_pending %}<div class="danger"><b>클라우드에 아직 승인 상태로 남은 게시물 {{ cloud_pending|length }}개</b>: {% for p in cloud_pending %}「{{ (p.title or p.topic)|replace('**', '') }}」 {% endfor %}— 예약 시간에 올라갈 수 있습니다. <form method="post" action="/sync" style="display:inline"><button>지금 GitHub로 보내서 취소하기</button></form></div>{% endif %}
 {% if refresh_error %}<div class="notice">GitHub에서 게시 결과를 받아 오지 못했습니다. 이미 올라간 글이 예약됨으로 보일 수 있어요. 인터넷을 확인하고 잠시 뒤 새로고침해 주세요.</div>{% endif %}
+<div id="login"{% if login_waiting %} data-wait="login"{% endif %}>
+  {% if login_warning or login_waiting %}<div class="{{ 'danger' if login_warning and login_warning.ended else 'notice' }}">
+    {% if login_warning %}<b>🔑 {{ login_warning.text }}</b>{% endif %}
+    {% if login_waiting %}<div>⏳ 로그인을 기다리는 중이에요. 브라우저의 Claude 화면에서 승인하면 이 안내는 저절로 사라져요. (코드가 나오면 새로 열린 검은 창에만 붙여 넣으세요)</div>{% endif %}
+    <form method="post" action="/claude-login" style="margin-top:8px"><button{% if login_waiting %} class="secondary"{% endif %} data-busy="로그인 창을 여는 중...">{{ '창이 안 보이면 다시 열기' if login_waiting else 'Claude 다시 로그인' }}</button></form>
+  </div>{% endif %}
+</div>
 {% if token_warning %}<div class="danger">{{ token_warning }} <a href="/wizard">연결 설정에서 토큰 다시 입력</a></div>{% endif %}
 {% if pool_low %}<div class="notice"><b>예비 배경이 부족해요</b>: {{ pool_size }}장 남았습니다. 표지 사진을 AI가 못 그렸을 때 쓰는 그림이라 급하지는 않아요. 글씨 없는 그림을 <code>{{ pool_dir }}</code> 폴더에 넣어 주세요.</div>{% endif %}
 {% if pending %}<div class="notice">새 배경 {{ pending }}장을 검사하는 중입니다 (글씨·로고·워터마크 확인). 잠시 뒤 새로고침하면 반영됩니다.</div>{% endif %}
@@ -292,7 +299,9 @@ document.querySelectorAll(".bulk").forEach((bar) => {
           }
         }
         const kind = (start) => done.some((x) => x.id.startsWith(start));
-        say(kind("post-") ? "✅ 경고 고치기가 끝난 글이 있어요" : kind("photo-") ? "✅ 새 사진이 나왔어요" : "✅ 조사가 끝났어요");
+        const signedIn = kind("login") && !document.querySelector("#login > div");
+        const gaveUp = !signedIn && done.every((x) => x.id === "login");  // 로그인을 기다리다 그만뒀으면 알릴 것이 없다
+        if (!gaveUp) say(signedIn ? "✅ Claude 로그인이 됐어요" : kind("post-") ? "✅ 경고 고치기가 끝난 글이 있어요" : kind("photo-") ? "✅ 새 사진이 나왔어요" : "✅ 조사가 끝났어요");
       }
     } catch { /* 인터넷이나 프로그램이 잠깐 끊겨도 다음에 다시 묻는다 */ }
     if (waits().length) setTimeout(check, 4000);
